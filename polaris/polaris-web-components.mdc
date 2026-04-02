@@ -1,0 +1,2823 @@
+---
+alwaysApply: true
+---
+
+# Shopify Polaris Web Components — Master UI Specification
+
+> **Source of truth:** [shopify.dev/docs/api/app-home/polaris-web-components](https://shopify.dev/docs/api/app-home/polaris-web-components)
+
+---
+
+## ⚠️ CRITICAL RULES — READ FIRST
+
+1. **You are generating code for a Shopify App Home.** You MUST strictly adhere to allowed properties, types, values, slots, and events listed below.
+2. **Do NOT invent properties.** If a property is not explicitly listed under a component, it DOES NOT EXIST on that component.
+3. **Use pure JavaScript (`.js`/`.jsx`) only.** Component HTML tags use Shopify Polaris Web Component syntax (e.g., `<s-button>`, `<s-text-field>`). Never use React Polaris components.
+4. **Boolean properties** are set by attribute presence (e.g., `<s-button disabled>`) — do NOT assign `="true"`.
+5. **Event listeners** must use `addEventListener()` on the DOM element — Polaris Web Components are custom elements, NOT React components. Do NOT use `onClick`, `onChange`, etc.
+6. **All form fields** participate in native `<form>` submission via their `name` attribute.
+7. **Slot assignment** uses the `slot` attribute on child elements (e.g., `<s-button slot="primary-action">`).
+8. **Never use native HTML** `<option>`, `<optgroup>` — use `<s-option>`, `<s-option-group>` instead.
+9. **Only ONE `variant="primary"` button** per page.
+10. **Do NOT use React `style` or other unsupported ad-hoc props on `s-*` components.** If you need custom visual styling, apply it to a native wrapper element like `<div>` or `<span>`, or use supported Polaris component properties.
+
+---
+
+## GLOBAL EVENT HANDLING PATTERN
+
+```jsx
+// ✅ CORRECT — inside useEffect with ref
+const buttonRef = useRef(null);
+useEffect(() => {
+  const el = buttonRef.current;
+  const handler = (e) => console.log('clicked', e);
+  el?.addEventListener('click', handler);
+  return () => el?.removeEventListener('click', handler);
+}, []);
+
+// In JSX:
+<s-button ref={buttonRef} variant="primary">Save</s-button>
+
+// ❌ WRONG — React synthetic events do NOT work on custom elements
+<s-button onClick={handler}>Save</s-button>
+```
+
+---
+
+## GLOBAL FORM SUBMISSION PATTERN
+
+```jsx
+<form method="post">
+  <s-text-field name="title" label="Title" />
+  <s-select name="status" label="Status">
+    <s-option value="active">Active</s-option>
+    <s-option value="draft">Draft</s-option>
+  </s-select>
+  <s-button type="submit" variant="primary">Save</s-button>
+</form>
+```
+
+---
+
+## REMIX INTEGRATION PATTERN
+
+```jsx
+import { Form, useNavigate } from '@remix-run/react';
+import { useEffect } from 'react';
+
+export default function MyPage() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const handler = (e) => navigate(e.detail.url);
+    document.addEventListener('shopify:navigate', handler);
+    return () => document.removeEventListener('shopify:navigate', handler);
+  }, [navigate]);
+
+  return (
+    <s-page heading="My Page">
+      <Form method="post">
+        <s-section heading="Details">
+          <s-text-field name="title" label="Title" />
+        </s-section>
+        <s-button type="submit" variant="primary">Save</s-button>
+      </Form>
+    </s-page>
+  );
+}
+```
+
+---
+
+---
+
+# CATEGORY: ACTIONS
+
+---
+
+## `<s-button>`
+
+**Description:** Triggers actions or events, such as submitting forms, opening dialogs, or navigating to other pages. Can also function as a link when `href` is set.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `variant` | String | `"primary"`, `"secondary"`, `"tertiary"`, `"auto"` | `"auto"` | No |
+| `tone` | String | `"critical"`, `"auto"`, `"neutral"` | `"auto"` | No |
+| `icon` | String | Any valid Shopify icon name (e.g., `"plus"`, `"delete"`, `"edit"`, `"export"`) | — | No |
+| `inlineSize` | String | `"auto"`, `"fill"`, `"fit-content"` | `"auto"` | No |
+| `loading` | Boolean | Presence = `true` | `false` | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `href` | String | Any valid URL path | — | No |
+| `target` | String | `"auto"`, `"_blank"`, `"_self"`, `"_parent"`, `"_top"`, or any string | `"auto"` | No |
+| `download` | String | Filename string (same-origin, `blob:`, `data:` only) | — | No |
+| `accessibilityLabel` | String | Descriptive text | — | Yes (icon-only) |
+| `type` | String | `"submit"`, `"button"`, `"reset"` | `"button"` | No |
+| `command` | String | `"--auto"`, `"--show"`, `"--hide"`, `"--toggle"` | `"--auto"` | No |
+| `commandFor` | String | ID of target element | — | No |
+| `interestFor` | String | ID of element to interact with on hover/focus | — | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Text | The button label text |
+
+### DOM Events
+
+`click`, `focus`, `blur`
+
+### Best Practices
+
+- Use strong, actionable verbs: "Save", "Add", "Delete" — not "Click here"
+- Use `variant="primary"` for the **single** most important action on a page — **never use more than one primary button per page**
+- Use `tone="critical"` ONLY for destructive/irreversible actions
+- Use `accessibilityLabel` when the button has only an icon and no text
+- Use `type="submit"` to submit the nearest `<form>`, `type="button"` for other actions
+- `type` is IGNORED if `href` or `commandFor`/`command` is set
+- `loading` also implicitly disables the button
+
+### ⛔ Common Mistakes
+
+- ❌ `<s-button onClick={handler}>` — Web Components do NOT support React-style `onClick`. Use `addEventListener('click', handler)`.
+- ❌ `<s-button variant="plain">` — `"plain"` does NOT exist. Use `"tertiary"`.
+- ❌ Multiple `variant="primary"` buttons on the same page — only ONE primary action per page.
+
+### Syntax Example
+
+```jsx
+<s-button variant="primary" icon="plus" type="submit">Add Product</s-button>
+<s-button variant="tertiary" icon="delete" tone="critical" accessibilityLabel="Delete item" />
+<s-button href="/settings" target="_self">Go to Settings</s-button>
+<s-button command="--show" commandFor="my-modal">Open Modal</s-button>
+```
+
+---
+
+## `<s-button-group>`
+
+**Description:** Displays multiple buttons in an optimized layout, typically used for form actions or bulk operations.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Any descriptive text outlining the group's purpose | — | No |
+| `gap` | String | `"none"`, spacing tokens (e.g., `"base"`) | — | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Any content | The content of the ButtonGroup |
+| `primary-action` | Single `<s-button variant="primary">` | The primary action button — **cannot be used if `gap="none"`** |
+| `secondary-actions` | `<s-button>` or `<s-press-button>` | Must use `variant="secondary"` or `variant="auto"` |
+
+### Best Practices
+
+- Always place the primary action in the `primary-action` slot
+- Keep secondary actions to a minimum (2–3 max)
+
+### Syntax Example
+
+```jsx
+<s-button-group accessibilityLabel="Form actions">
+  <s-button slot="secondary-actions" tone="critical" icon="delete">Delete</s-button>
+  <s-button slot="secondary-actions">Cancel</s-button>
+  <s-button slot="primary-action" variant="primary">Save</s-button>
+</s-button-group>
+```
+
+---
+
+## `<s-clickable>`
+
+**Description:** A generic interactive container providing a flexible alternative for custom interactive elements not achievable with `<s-button>` or `<s-link>` (e.g., clickable cards, rows).
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Any descriptive text | — | No |
+| `accessibilityRole` | String | `"main"`, `"header"`, `"footer"`, `"section"`, `"region"`, `"aside"`, `"navigation"`, `"ordered-list"`, `"list-item"`, `"list-item-separator"`, `"unordered-list"`, `"separator"`, `"status"`, `"alert"`, `"generic"`, `"presentation"`, `"none"` | `"generic"` | No |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `background` | String | `"transparent"`, `"subdued"`, `"base"`, `"strong"` | `"transparent"` | No |
+| `border` | String | `"base"`, `"none"`, shorthand e.g. `"small subdued solid"` | `"none"` | No |
+| `borderColor` | String | `"subdued"`, `"base"`, `"strong"` | — | No |
+| `borderRadius` | String | `"none"`, `"small"`, `"small-100"`, `"small-200"`, `"base"`, `"large"`, `"large-100"`, `"large-200"` | `"none"` | No |
+| `borderStyle` | String | `""`, `"none"`, `"solid"`, `"dashed"` | `""` | No |
+| `borderWidth` | String | `""`, `"small"`, `"small-100"`, `"base"`, `"large"`, `"large-100"`, `"none"` | `""` | No |
+| `command` | String | `"--auto"`, `"--show"`, `"--hide"`, `"--toggle"` | `"--auto"` | No |
+| `commandFor` | String | ID of the target element | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `display` | String | `"auto"`, `"none"` | `"auto"` | No |
+| `download` | String | Any string representing a filename | — | No |
+| `href` | String | Any valid URL path | — | No |
+| `interestFor` | String | ID of element to express interest in on hover/focus | — | No |
+| `loading` | Boolean | Presence = `true` | `false` | No |
+| `overflow` | String | `"visible"`, `"hidden"` | `"visible"` | No |
+| `padding` | String | `"none"`, spacing tokens, 1-to-4 value shorthand | `"none"` | No |
+| `paddingBlock` | String | Spacing tokens | `""` | No |
+| `paddingInline` | String | Spacing tokens | `""` | No |
+| `paddingBlockStart` | String | Spacing tokens | `""` | No |
+| `paddingBlockEnd` | String | Spacing tokens | `""` | No |
+| `paddingInlineStart` | String | Spacing tokens | `""` | No |
+| `paddingInlineEnd` | String | Spacing tokens | `""` | No |
+| `target` | String | `"auto"`, `"_blank"`, `"_self"`, `"_parent"`, `"_top"`, or any string | `"auto"` | No |
+| `type` | String | `"button"`, `"submit"`, `"reset"` | `"button"` | No |
+| `blockSize` | String | Size units (e.g., `"100%"`, `"250px"`) or `"auto"` | `"auto"` | No |
+| `inlineSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `maxBlockSize` | String | Size units or `"none"` | `"none"` | No |
+| `maxInlineSize` | String | Size units or `"none"` | `"none"` | No |
+| `minBlockSize` | String | Size units | `"0"` | No |
+| `minInlineSize` | String | Size units | `"0"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Any HTML or Polaris components | Interactive container content |
+
+### DOM Events
+
+`click`, `focus`, `blur`
+
+### Best Practices
+
+- Prefer `<s-button>` or `<s-link>` when they meet the use case — use `<s-clickable>` only for truly custom interactive areas
+- Always provide `accessibilityLabel` or `accessibilityRole` for screen readers
+
+### Syntax Example
+
+```jsx
+<s-clickable
+  href="/sections/featured-product"
+  background="subdued"
+  border="base"
+  borderRadius="small-200"
+  padding="large"
+  accessibilityLabel="Edit Featured Product Section"
+>
+  <s-stack gap="base">
+    <s-heading>Featured Product Block</s-heading>
+    <s-text color="subdued">Click to configure layout and styling.</s-text>
+  </s-stack>
+</s-clickable>
+```
+
+---
+
+## `<s-clickable-chip>`
+
+**Description:** Interactive button used to categorize, filter, or highlight content attributes. For non-interactive chips, use `<s-chip>`.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Any descriptive text | — | No |
+| `color` | String | `"subdued"`, `"base"`, `"strong"` | `"base"` | No |
+| `command` | String | `"--auto"`, `"--show"`, `"--hide"`, `"--toggle"` | `"--auto"` | No |
+| `commandFor` | String | ID of the target element | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `hidden` | Boolean | Presence = `true` | `false` | No |
+| `href` | String | Any valid URL path (turns chip into a link) | — | No |
+| `interestFor` | String | ID of the element to express interest in | — | No |
+| `removable` | Boolean | Presence = `true` | `false` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Text | The chip label |
+| `graphic` | `<s-icon>` ONLY | Icon displayed before label |
+
+### DOM Events
+
+`click`, `remove` (only when `removable`), `afterhide`
+
+### Syntax Example
+
+```jsx
+<s-stack direction="inline" gap="base">
+  <s-clickable-chip color="base" accessibilityLabel="Filter by active status">Active</s-clickable-chip>
+  <s-clickable-chip color="strong" removable accessibilityLabel="Remove In Progress filter">
+    <s-icon slot="graphic" type="check-circle" />
+    In progress
+  </s-clickable-chip>
+  <s-clickable-chip href="/products" accessibilityLabel="View products">
+    <s-icon slot="graphic" type="product" />
+    Products
+  </s-clickable-chip>
+</s-stack>
+```
+
+---
+
+## `<s-link>`
+
+**Description:** Makes text interactive for navigation. Automatically adapts styling to surrounding text context.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Descriptive text for screen readers | — | No |
+| `command` | String | `"--auto"`, `"--show"`, `"--hide"`, `"--toggle"` | `"--auto"` | No |
+| `commandFor` | String | ID of the target element | — | No |
+| `download` | String | Filename string | — | No |
+| `href` | String | Any valid URL string | — | No |
+| `interestFor` | String | ID of element to express interest in | — | No |
+| `lang` | String | Valid language subtag (e.g., `"fr"`, `"es"`) | — | No |
+| `target` | String | `"auto"`, `"_blank"`, `"_self"`, `"_parent"`, `"_top"`, or any string | `"auto"` | No |
+| `tone` | String | `"auto"`, `"critical"`, `"neutral"` | `"auto"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Text | Link text content |
+
+### DOM Events
+
+`click`
+
+### Best Practices
+
+- Use links for **navigation**, buttons for **actions**
+- External links should use `target="_blank"`
+
+### Syntax Example
+
+```jsx
+<s-paragraph>
+  Your configuration is incomplete.{" "}
+  <s-link href="/settings" target="_self">Update settings</s-link>{" "}
+  to ensure your app renders correctly.
+</s-paragraph>
+```
+
+---
+
+## `<s-menu>`
+
+**Description:** Displays a dropdown list of actions triggered by a linked button via `commandFor`.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | String | Unique string matching the `commandFor` of the trigger button | — | Yes |
+| `accessibilityLabel` | String | Descriptive text for the menu's purpose | — | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | `<s-button>`, `<s-section>` ONLY | Menu action items and grouped sections |
+
+### Best Practices
+
+- Trigger the menu using `commandFor` on a button pointing to this menu's `id`
+- Group related actions using `<s-section heading="...">` within the menu
+
+### Syntax Example
+
+```jsx
+<s-button icon="caret-down" commandFor="product-actions-menu">More actions</s-button>
+<s-menu id="product-actions-menu" accessibilityLabel="Product actions menu">
+  <s-section heading="Product actions">
+    <s-button icon="edit">Edit product</s-button>
+    <s-button icon="duplicate">Duplicate product</s-button>
+  </s-section>
+  <s-section heading="Export options">
+    <s-button icon="export" download="export.csv" href="/export">Export as CSV</s-button>
+  </s-section>
+  <s-button tone="critical" icon="delete">Delete product</s-button>
+</s-menu>
+```
+
+---
+
+---
+
+# CATEGORY: FEEDBACK AND STATUS INDICATORS
+
+---
+
+## `<s-badge>`
+
+**Description:** Informs users about the status of an object or indicates an action has been completed.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `tone` | String | `"info"`, `"success"`, `"warning"`, `"critical"`, `"auto"`, `"neutral"`, `"caution"` | `"auto"` | No |
+| `color` | String | `"base"`, `"strong"` | `"base"` | No |
+| `icon` | String | Valid Shopify icon name (e.g., `"view"`, `"clock"`, `"alert-triangle"`, `"check"`) | — | No |
+| `size` | String | `"base"`, `"large"`, `"large-100"` | `"base"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Text | Badge label — 1–2 words preferred (e.g., `"Fulfilled"`, `"Low stock"`) |
+
+### Content Guidelines
+
+- Use past tense for actions: `"Refunded"` not `"Refund"`
+- Keep labels short: 1–2 words maximum
+
+### Syntax Example
+
+```jsx
+<s-stack direction="inline" gap="base">
+  <s-badge tone="success" icon="check">Synced</s-badge>
+  <s-badge tone="warning" icon="alert-triangle">Update required</s-badge>
+  <s-badge tone="critical">Error</s-badge>
+  <s-badge tone="info">Pending</s-badge>
+</s-stack>
+```
+
+---
+
+## `<s-banner>`
+
+**Description:** Highlights important information or required actions prominently within the interface.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `tone` | String | `"info"`, `"success"`, `"warning"`, `"critical"`, `"neutral"`, `"caution"`, `"auto"` | `"auto"` | No |
+| `heading` | String | Any string for the banner title | `""` | No |
+| `hidden` | Boolean | Presence = `true` | `false` | No |
+| `dismissible` | Boolean | Presence = `true` | `false` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Text, Polaris components | Banner body content |
+| `secondary-actions` | Max 2 `<s-button>` with `variant="secondary"` or `"auto"` | Action buttons at bottom |
+
+### DOM Events
+
+`dismiss`, `afterhide`
+
+### Best Practices
+
+- Use `tone="critical"` sparingly — it creates an assertive ARIA live region announced immediately by screen readers
+- Other tones create informative live regions announced after the current message
+- When `dismissible`, update your app state in the `dismiss` event handler to control `hidden`
+- Maximum of **2** secondary action buttons allowed
+
+### ⛔ Common Mistakes
+
+- ❌ `<s-banner title="...">` — The property is `heading`, NOT `title`.
+- ❌ `<s-banner hideIcon>` — `hideIcon` does NOT exist.
+- ❌ More than 2 `<s-button>` in `secondary-actions` slot.
+
+### Syntax Example
+
+```jsx
+<s-banner tone="warning" heading="Connection limit reached" dismissible>
+  <s-text>Your account has reached its connection limit.</s-text>
+  <s-button slot="secondary-actions" variant="secondary">Upgrade plan</s-button>
+</s-banner>
+```
+
+---
+
+## `<s-spinner>`
+
+**Description:** Displays an animated loading indicator.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Descriptive text for screen readers (e.g., `"Loading products"`) | — | No |
+| `size` | String | `"base"`, `"large"`, `"large-100"` | `"base"` | No |
+
+### Slots
+
+None — self-closing element.
+
+### Best Practices
+
+- `accessibilityLabel` is **required** for screen readers
+- Use `size="small"` for inline loading within buttons or text
+- Use `size="large"` for full-page or section-level loading states
+
+### Syntax Example
+
+```jsx
+<s-stack direction="inline" alignItems="center" gap="base">
+  <s-spinner accessibilityLabel="Loading products" size="large" />
+  <s-text>Loading products...</s-text>
+</s-stack>
+```
+
+---
+
+---
+
+# CATEGORY: FORMS
+
+---
+
+## `<s-checkbox>`
+
+**Description:** Gives users a clear way to make selections, such as agreeing to terms or choosing multiple items from a list.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Descriptive text | — | No |
+| `checked` | Boolean | Presence = `true` | `false` | No |
+| `defaultChecked` | Boolean | Presence = `true` | `false` | No |
+| `defaultIndeterminate` | Boolean | Presence = `true` | `false` | No |
+| `details` | String | Additional help text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `indeterminate` | Boolean | Presence = `true` | `false` | No |
+| `label` | String | Any string | — | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Value submitted in form data when checked | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`change`, `input`
+
+### Syntax Example
+
+```jsx
+<s-stack gap="base">
+  <s-checkbox
+    label="Enable inventory tracking"
+    details="Receive low stock alerts"
+    name="inventoryTracking"
+    value="enabled"
+    checked
+  />
+  <s-checkbox
+    label="I agree to the terms"
+    error="You must accept the terms to continue"
+    name="terms"
+    required
+  />
+</s-stack>
+```
+
+---
+
+## `<s-choice-list>`
+
+**Description:** Presents multiple options, allowing single selections (radio buttons) or multiple selections (checkboxes).
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `details` | String | Additional help text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `label` | String | Any string for the field label | — | No |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `multiple` | Boolean | Presence = `true` (allows multiple selections) | `false` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `values` | Array | JSON string representing array of selected option values | — | No |
+
+### Sub-components
+
+**`<s-choice>`** — Creates options that let users select one or multiple items from a list of choices.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `accessibilityLabel` | String | Descriptive text for screen readers |
+| `defaultSelected` | Boolean | Active by default |
+| `disabled` | Boolean | Disables the control |
+| `selected` | Boolean | Whether the control is active |
+| `value` | String | Form data value |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | `<s-choice>` elements | Selectable choices |
+| `details` | HTML | Context/guidance text (applies to `<s-choice>`) |
+| `secondary-content` | HTML | Additional content below choice label (applies to `<s-choice>`) |
+
+### DOM Events
+
+`change`, `input`
+
+### Syntax Example
+
+```jsx
+<s-choice-list label="Product status" name="productStatus">
+  <s-choice value="active">Active</s-choice>
+  <s-choice value="draft">Draft</s-choice>
+  <s-choice value="archived">Archived</s-choice>
+</s-choice-list>
+```
+
+---
+
+## `<s-color-field>`
+
+**Description:** Allows users to select a color with a color picker or text input.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `alpha` | Boolean | Presence = `true` | `false` | No |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Any valid CSS color string | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | A short hint | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Any valid CSS color string (e.g., `"#ff0000"`) | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-color-field
+  label="Brand color"
+  name="brandColor"
+  value="#6200ea"
+  details="Choose your primary brand color"
+/>
+```
+
+---
+
+## `<s-color-picker>`
+
+**Description:** Allows users to select a color from a visual color palette.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `alpha` | Boolean | Presence = `true` | `false` | No |
+| `defaultValue` | String | Any valid CSS color string | — | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `value` | String | Any valid CSS color string (e.g., `"#ff0000"`) | — | No |
+
+### DOM Events
+
+`change`, `input`
+
+### Syntax Example
+
+```jsx
+<s-color-picker id="theme-color" name="themeColor" value="#6200ea" />
+```
+
+---
+
+## `<s-date-field>`
+
+**Description:** Allows users to select a specific date via text input with a date picker.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `allow` | String | Comma-separated dates, date ranges (e.g., `YYYY-MM-DD`, `YYYY-MM`, `YYYY`, `start--end`) | `""` | No |
+| `allowDays` | String | Comma-separated list of days (e.g., `"monday, tuesday"`) | `""` | No |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Date string in `YYYY-MM-DD` format | — | No |
+| `defaultView` | String | Default month to display in `YYYY-MM` format | Current month | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `disallow` | String | Comma-separated dates or ranges to disable | `""` | No |
+| `disallowDays` | String | Comma-separated list of days to disable | `""` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Date string in `YYYY-MM-DD` format | — | No |
+| `view` | String | Displayed month in `YYYY-MM` format | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`, `invalid`, `viewchange`
+
+### Syntax Example
+
+```jsx
+<s-date-field
+  label="Start date"
+  name="startDate"
+  value="2024-04-01"
+  details="Promotion begins at midnight"
+  disallowDays="[0, 6]"
+  required
+/>
+```
+
+---
+
+## `<s-date-picker>`
+
+**Description:** Calendar interface for selecting a specific date or date range.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `allow` | String | Comma-separated dates, date ranges (e.g., `YYYY-MM-DD`, `YYYY-MM`, `YYYY`, `start--end`) | `""` | No |
+| `allowDays` | String | Comma-separated list of days (e.g., `"monday, tuesday"`) | `""` | No |
+| `defaultValue` | String | Default selected value | `""` | No |
+| `defaultView` | String | Default month to display in `YYYY-MM` format | Current month | No |
+| `disallow` | String | Comma-separated dates or ranges to disable | `""` | No |
+| `disallowDays` | String | Comma-separated list of days to disable | `""` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `type` | String | `"single"`, `"range"` | `"single"` | No |
+| `value` | String | Single date `YYYY-MM-DD` or range `YYYY-MM-DD--YYYY-MM-DD` | `""` | No |
+| `view` | String | Month view in `YYYY-MM` format | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`, `viewchange`
+
+### Syntax Example
+
+```jsx
+<s-date-picker
+  type="range"
+  name="analyticsRange"
+  value="2024-01-01--2024-01-31"
+  view="2024-01"
+/>
+```
+
+---
+
+## `<s-drop-zone>`
+
+**Description:** Lets users upload files through drag-and-drop or by activating a file selector button.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accept` | String | MIME types or extensions (e.g., `"image/*"`, `".pdf,.jpg"`) | `""` | No |
+| `accessibilityLabel` | String | Descriptive text for screen readers | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `files` | Array | Array of `File` objects (read-only) | `[]` | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `multiple` | Boolean | Presence = `true` (allows multiple files) | `false` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Set to empty string or `null` to reset files | `""` | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`change`, `droprejected`, `input`
+
+### Syntax Example
+
+```jsx
+<s-drop-zone
+  label="Upload product images"
+  accessibilityLabel="Upload images in JPG or PNG format"
+  accept="image/*"
+  multiple
+  name="productImages"
+/>
+```
+
+---
+
+## `<s-email-field>`
+
+**Description:** Lets users enter email addresses with optimized keyboard settings.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Default email value | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `maxlength` | Number | Maximum number of characters | `Infinity` | No |
+| `minlength` | Number | Minimum number of characters | `0` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Current email value | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-email-field
+  label="Email address"
+  name="email"
+  placeholder="merchant@example.com"
+  required
+/>
+```
+
+---
+
+## `<s-money-field>`
+
+**Description:** Collects monetary values with built-in currency formatting and validation.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `currency` | String | ISO 4217 currency code (e.g., `"USD"`, `"EUR"`) | — | No |
+| `defaultValue` | String | Any numeric string | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `max` | Number | Highest decimal or integer | `Infinity` | No |
+| `min` | Number | Lowest decimal or integer | `-Infinity` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Any numeric string | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-money-field
+  label="Product price"
+  name="price"
+  value="29.99"
+  currency="USD"
+  required
+/>
+```
+
+---
+
+## `<s-number-field>`
+
+**Description:** Collects numerical values with optimized keyboard settings and built-in validation.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Any numeric string | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `inputMode` | String | `"decimal"`, `"numeric"` | `"decimal"` | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `max` | Number | Highest decimal or integer | `Infinity` | No |
+| `min` | Number | Lowest decimal or integer | `-Infinity` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `prefix` | String | Displayed immediately before editable portion | `""` | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `step` | Number | Increment/decrement amount | `1` | No |
+| `suffix` | String | Displayed immediately after editable portion | `""` | No |
+| `value` | String | Any numeric string | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-number-field
+  label="Quantity"
+  name="quantity"
+  value="1"
+  min="1"
+  max="100"
+  step="1"
+  required
+/>
+```
+
+---
+
+## `<s-password-field>`
+
+**Description:** Securely collects sensitive information using a masked input field.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Any string | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `maxlength` | Number | Maximum number of characters | `Infinity` | No |
+| `minlength` | Number | Minimum number of characters | `0` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Any string | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-password-field
+  label="Password"
+  name="password"
+  autocomplete="current-password"
+  required
+/>
+```
+
+---
+
+## `<s-search-field>`
+
+**Description:** Lets users enter search terms with a single-line input field.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Any string | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `maxlength` | Number | Maximum number of characters | `Infinity` | No |
+| `minlength` | Number | Minimum number of characters | `0` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Any string | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-search-field
+  label="Search products"
+  labelAccessibilityVisibility="exclusive"
+  name="search"
+  placeholder="Search products..."
+/>
+```
+
+---
+
+## `<s-select>`
+
+**Description:** Allows users to pick one option from a dropdown menu. Ideal for 4+ choices.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `icon` | String | Valid Shopify icon name | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | String matching an option value | — | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | `<s-option>`, `<s-option-group>` | The selectable options |
+
+### Sub-components
+
+**`<s-option>`** — Single option within `<s-select>`.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `accessibilityLabel` | String | Descriptive text |
+| `defaultSelected` | Boolean | Active by default |
+| `disabled` | Boolean | Disables the option |
+| `selected` | Boolean | Whether active |
+| `value` | String | The form value when selected |
+
+#### `<s-option>` Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTML elements | Label content |
+
+**`<s-option-group>`** — Groups options within `<s-select>`.
+
+| Property | Type | Description |
+| :--- | :--- | :--- |
+| `disabled` | Boolean | Disables all options in group |
+| `label` | String | Group heading label |
+
+#### `<s-option-group>` Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | `<s-option>` | Group options |
+
+### DOM Events
+
+`change`, `input`
+
+### ⛔ Common Mistakes
+
+- ❌ `<option>` — Do NOT use native HTML `<option>`. Use `<s-option>`.
+- ❌ `<optgroup>` — Use `<s-option-group>` instead.
+
+### Syntax Example
+
+```jsx
+<s-select name="country" label="Country" placeholder="Choose a country">
+  <s-option-group label="North America">
+    <s-option value="us">United States</s-option>
+    <s-option value="ca">Canada</s-option>
+  </s-option-group>
+  <s-option-group label="Europe">
+    <s-option value="uk">United Kingdom</s-option>
+    <s-option value="de">Germany</s-option>
+  </s-option-group>
+</s-select>
+```
+
+---
+
+## `<s-switch>`
+
+**Description:** Gives users a clear way to toggle options on or off.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Descriptive text for screen readers | — | No |
+| `checked` | Boolean | Presence = `true` | `false` | No |
+| `defaultChecked` | Boolean | Presence = `true` | `false` | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Visual content to use as the control label | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Value used in form data when checked | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`change`, `input`
+
+### Syntax Example
+
+```jsx
+<s-stack gap="base">
+  <s-switch
+    id="email-notifications"
+    label="Email notifications"
+    name="emailNotifications"
+    value="enabled"
+    checked
+  />
+  <s-switch
+    id="sms-notifications"
+    label="SMS notifications"
+    name="smsNotifications"
+    value="enabled"
+  />
+</s-stack>
+```
+
+---
+
+## `<s-text-area>`
+
+**Description:** Collects longer text content with a multi-line input that expands automatically.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Any string | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `maxlength` | Number | Maximum number of characters | `Infinity` | No |
+| `minlength` | Number | Minimum number of characters | `0` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `rows` | Number | Displayed text lines | `2` | No |
+| `value` | String | Any string | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-text-area
+  label="Product description"
+  name="description"
+  placeholder="Describe your product..."
+  maxlength="5000"
+/>
+```
+
+---
+
+## `<s-text-field>`
+
+**Description:** Lets users enter or edit text within a single-line input. For short, free-form information.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Any string | — | No |
+| `details` | String | Help/context text displayed with label | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `icon` | String | Valid Shopify icon name | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `maxlength` | Number | Maximum number of characters | `Infinity` | No |
+| `minlength` | Number | Minimum number of characters | `0` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `prefix` | String | Non-editable text before the input (e.g., `"https://"`) | `""` | No |
+| `readonly` | Boolean | Presence = `true` — focusable but not editable | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `suffix` | String | Non-editable text after the input (e.g., `"%"`) | `""` | No |
+| `value` | String | Any string | — | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `accessory` | Any component | Accessory displayed inside the text field |
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### ⛔ Common Mistakes
+
+- ❌ `<s-text-field helpText="...">` — Use `details` instead of `helpText`.
+- ❌ `<s-text-field clearButton>` — `clearButton` does NOT exist. Use `<s-search-field>` for search inputs with clear functionality.
+- ❌ `<s-text-field type="email">` — `type` does NOT exist. Use `<s-email-field>` for emails, `<s-password-field>` for passwords.
+
+### Syntax Example
+
+```jsx
+<s-text-field name="title" label="Product title" placeholder="e.g. Red Shirt" />
+<s-text-field name="url" label="Store URL" prefix="https://" suffix=".myshopify.com" />
+<s-text-field name="sku" label="SKU" details="Stock Keeping Unit for inventory tracking" required />
+```
+
+---
+
+## `<s-url-field>`
+
+**Description:** Collects URLs with built-in formatting and validation.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `autocomplete` | String | `"on"`, `"off"`, or specific autofill string | `"on"` | No |
+| `defaultValue` | String | Valid URL string | — | No |
+| `details` | String | Additional help/guidance text | — | No |
+| `disabled` | Boolean | Presence = `true` | `false` | No |
+| `error` | String | Any error message string | — | No |
+| `id` | String | Any unique identifier | — | No |
+| `label` | String | Any string | — | Yes |
+| `labelAccessibilityVisibility` | String | `"visible"`, `"exclusive"` | `"visible"` | No |
+| `maxlength` | Number | Maximum number of characters | `Infinity` | No |
+| `minlength` | Number | Minimum number of characters | `0` | No |
+| `name` | String | Unique field identifier within the form | — | No |
+| `placeholder` | String | Any hint string | — | No |
+| `readonly` | Boolean | Presence = `true` | `false` | No |
+| `required` | Boolean | Presence = `true` | `false` | No |
+| `value` | String | Valid URL string | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`blur`, `change`, `focus`, `input`
+
+### Syntax Example
+
+```jsx
+<s-url-field
+  label="Store website"
+  name="website"
+  placeholder="https://mystore.com"
+  required
+/>
+```
+
+---
+
+---
+
+# CATEGORY: LAYOUT AND STRUCTURE
+
+---
+
+## `<s-box>`
+
+**Description:** A generic container for custom designs. Use to apply backgrounds, padding, borders, or group other components.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Any descriptive text | — | No |
+| `accessibilityRole` | String | `"main"`, `"header"`, `"footer"`, `"section"`, `"region"`, `"aside"`, `"navigation"`, `"ordered-list"`, `"list-item"`, `"list-item-separator"`, `"unordered-list"`, `"separator"`, `"status"`, `"alert"`, `"generic"`, `"presentation"`, `"none"` | `"generic"` | No |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `background` | String | `"transparent"`, `"subdued"`, `"base"`, `"strong"` | `"transparent"` | No |
+| `blockSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `border` | String | Border shorthand (e.g., `"base"`, `"small subdued solid"`) | `"none"` | No |
+| `borderColor` | String | `"subdued"`, `"base"`, `"strong"` | `""` | No |
+| `borderRadius` | String | `"none"`, `"small"`, `"small-100"`, `"small-200"`, `"base"`, `"large"`, `"large-100"`, `"large-200"` | `"none"` | No |
+| `borderStyle` | String | `"auto"`, `"none"`, `"solid"`, `"dashed"` | `""` | No |
+| `borderWidth` | String | `"none"`, `"small"`, `"small-100"`, `"base"`, `"large"`, `"large-100"` | `""` | No |
+| `display` | String | `"auto"`, `"none"` | `"auto"` | No |
+| `inlineSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `maxBlockSize` | String | Size units or `"none"` | `"none"` | No |
+| `maxInlineSize` | String | Size units or `"none"` | `"none"` | No |
+| `minBlockSize` | String | Size units | `"0"` | No |
+| `minInlineSize` | String | Size units | `"0"` | No |
+| `overflow` | String | `"visible"`, `"hidden"` | `"visible"` | No |
+| `padding` | String | Spacing tokens or 1-to-4 value shorthand | `"none"` | No |
+| `paddingBlock` | String | Spacing tokens | `""` | No |
+| `paddingBlockEnd` | String | Spacing tokens | `""` | No |
+| `paddingBlockStart` | String | Spacing tokens | `""` | No |
+| `paddingInline` | String | Spacing tokens | `""` | No |
+| `paddingInlineEnd` | String | Spacing tokens | `""` | No |
+| `paddingInlineStart` | String | Spacing tokens | `""` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Any HTML or Polaris components | Container content |
+
+### Best Practices
+
+- Use `<s-box padding="base">` inside an `<s-section padding="none">` when elements inside the section need to span edge-to-edge (like images) while other content needs padding
+
+### Syntax Example
+
+```jsx
+<s-box
+  padding="base"
+  background="subdued"
+  border="base"
+  borderRadius="base"
+>
+  <s-heading>Order summary</s-heading>
+  <s-text>3 items — $49.99</s-text>
+</s-box>
+```
+
+---
+
+## `<s-divider>`
+
+**Description:** Creates clear visual separation between elements.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `color` | String | `"base"`, `"strong"` | `"base"` | No |
+| `direction` | String | `"inline"`, `"block"` | `"inline"` | No |
+
+### Slots
+
+None — self-closing element.
+
+### Syntax Example
+
+```jsx
+<s-stack gap="base">
+  <s-text>First section</s-text>
+  <s-divider />
+  <s-text>Second section</s-text>
+</s-stack>
+```
+
+---
+
+## `<s-grid>`
+
+**Description:** Organizes content in a matrix of rows and columns for responsive page layouts. Follows CSS Grid layout patterns.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| `accessibilityLabel` | String | Any descriptive text | — | No |
+| `accessibilityRole` | String | Valid ARIA roles | `"generic"` | No |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `alignContent` | String | Align content keywords | `""` | No |
+| `alignItems` | String | Align items keywords | `""` | No |
+| `background` | String | `"transparent"`, `"subdued"`, `"base"`, `"strong"` | `"transparent"` | No |
+| `blockSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `border` | String | Border shorthand | `"none"` | No |
+| `borderColor` | String | Color keywords | `""` | No |
+| `borderRadius` | String | `"none"`, `"base"`, `"large"`, `"large-100"`, `"large-200"` | `"none"` | No |
+| `borderStyle` | String | Border style keywords | `""` | No |
+| `borderWidth` | String | Border width keywords | `""` | No |
+| `columnGap` | String | Spacing tokens | `""` | No |
+| `display` | String | `"auto"`, `"none"` | `"auto"` | No |
+| `gap` | String | Spacing tokens or responsive | `"none"` | No |
+| `gridTemplateColumns` | String | CSS grid template columns value | `"none"` | No |
+| `gridTemplateRows` | String | CSS grid template rows value | `"none"` | No |
+| `inlineSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `justifyContent` | String | Justify content keywords | `""` | No |
+| `justifyItems` | String | Justify items keywords | `""` | No |
+| `maxBlockSize` | String | Size units or `"none"` | `"none"` | No |
+| `maxInlineSize` | String | Size units or `"none"` | `"none"` | No |
+| `minBlockSize` | String | Size units | `"0"` | No |
+| `minInlineSize` | String | Size units | `"0"` | No |
+| `overflow` | String | `"visible"`, `"hidden"` | `"visible"` | No |
+| `padding` | String | Spacing tokens or shorthand | `"none"` | No |
+| `paddingBlock` | String | Spacing tokens | `""` | No |
+| `paddingBlockEnd` | String | Spacing tokens | `""` | No |
+| `paddingBlockStart` | String | Spacing tokens | `""` | No |
+| `paddingInline` | String | Spacing tokens | `""` | No |
+| `paddingInlineEnd` | String | Spacing tokens | `""` | No |
+| `paddingInlineStart` | String | Spacing tokens | `""` | No |
+| `placeContent` | String | Place content keywords | `"normal normal"` | No |
+| `placeItems` | String | Place items keywords | `"normal normal"` | No |
+| `rowGap` | String | Spacing tokens | `""` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | `<s-grid-item>` elements | Each child maps to a grid cell |
+
+### `<s-grid-item>`
+
+Display content within a single item of a grid layout.
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Any descriptive text | — | No |
+| `accessibilityRole` | String | Valid ARIA roles | `"generic"` | No |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `background` | String | `"transparent"`, `"subdued"`, `"base"`, `"strong"` | `"transparent"` | No |
+| `blockSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `border` | String | Border shorthand | `"none"` | No |
+| `borderColor` | String | Color keywords | `""` | No |
+| `borderRadius` | String | `"none"`, `"base"`, `"large"`, `"large-100"`, `"large-200"` | `"none"` | No |
+| `borderStyle` | String | Border style keywords | `""` | No |
+| `borderWidth` | String | Border width keywords | `""` | No |
+| `display` | String | `"auto"`, `"none"` | `"auto"` | No |
+| `gridColumn` | String | `"auto"`, `"span N"` where N is a number | `"auto"` | No |
+| `gridRow` | String | `"auto"`, `"span N"` where N is a number | `"auto"` | No |
+| `inlineSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `maxBlockSize` | String | Size units or `"none"` | `"none"` | No |
+| `maxInlineSize` | String | Size units or `"none"` | `"none"` | No |
+| `minBlockSize` | String | Size units | `"0"` | No |
+| `minInlineSize` | String | Size units | `"0"` | No |
+| `overflow` | String | `"visible"`, `"hidden"` | `"visible"` | No |
+| `padding` | String | Spacing tokens or shorthand | `"none"` | No |
+| `paddingBlock` | String | Spacing tokens | `""` | No |
+| `paddingBlockEnd` | String | Spacing tokens | `""` | No |
+| `paddingBlockStart` | String | Spacing tokens | `""` | No |
+| `paddingInline` | String | Spacing tokens | `""` | No |
+| `paddingInlineEnd` | String | Spacing tokens | `""` | No |
+| `paddingInlineStart` | String | Spacing tokens | `""` | No |
+
+#### `<s-grid-item>` Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTML or Polaris components | The component content |
+
+### ⛔ Common Mistakes
+
+- ❌ Not configuring layout properties — At minimum, set `gridTemplateColumns` to define your column structure.
+- ❌ `<s-grid margin="base">` — Grid does not accept `margin`. Use `gap` to add spacing between items.
+- ❌ Placing standard elements as direct children of Grid without a `<s-grid-item>` wrapper. Always use child `<s-grid-item>` items to properly control span mapping.
+
+### Syntax Example
+
+```jsx
+<s-grid
+  gridTemplateColumns="repeat(2, 1fr)"
+  gap="small"
+  justifyContent="center"
+>
+  <s-grid-item gridColumn="span 2" border="base" borderStyle="dashed">
+    Summary of sales
+  </s-grid-item>
+  <s-grid-item gridColumn="span 1" border="base" borderStyle="dashed">
+    Orders
+  </s-grid-item>
+  <s-grid-item gridColumn="auto" border="base" borderStyle="dashed">
+    Customers
+  </s-grid-item>
+</s-grid>
+```
+---
+
+## `<s-ordered-list>` / `<s-unordered-list>`
+
+**Description:** Displays numbered or bulleted lists of related items.
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | `<s-list-item>` ONLY | The items of the list |
+
+### `<s-list-item>`
+
+Represents a single item within an `<s-unordered-list>` or `<s-ordered-list>`. Use only as a child of those components.
+
+#### `<s-list-item>` Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTML or text | The content of the ListItem |
+
+### Best Practices
+
+- Phrase items consistently (start each with a noun or verb)
+- Start each item with a capital letter
+- Don't use commas or semicolons at the end of lines
+
+### Syntax Example
+
+```jsx
+<s-ordered-list>
+  <s-list-item>Install the app</s-list-item>
+  <s-list-item>Connect your store</s-list-item>
+</s-ordered-list>
+
+<s-unordered-list>
+  <s-list-item>Enable online payments</s-list-item>
+  <s-list-item>
+    Configure tax settings
+    <s-unordered-list>
+      <s-list-item>Federal taxes</s-list-item>
+      <s-list-item>State taxes</s-list-item>
+    </s-unordered-list>
+  </s-list-item>
+</s-unordered-list>
+```
+
+---
+
+## `<s-query-container>`
+
+**Description:** Establishes a CSS query container context for responsive design. Required when using responsive value strings in child component properties.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `containerName` | String | A custom container name to target this container specifically | `""` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Any Polaris components | Wrapped responsive content |
+
+### Syntax Example
+
+```jsx
+<s-query-container>
+  <s-grid
+    gridTemplateColumns="@container (inline-size > 600px) 1fr 1fr, 1fr"
+    gap="base"
+  >
+    <s-grid-item><s-box padding="base"><s-text>Item 1</s-text></s-box></s-grid-item>
+    <s-grid-item><s-box padding="base"><s-text>Item 2</s-text></s-box></s-grid-item>
+  </s-grid>
+</s-query-container>
+```
+
+---
+
+## `<s-section>`
+
+**Description:** Groups related content into clearly-defined thematic areas. Automatically adjusts heading levels and visual treatment based on nesting depth.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Any descriptive text | — | Conditional |
+| `heading` | String | Any string for the section title | — | Conditional |
+| `padding` | String | `"base"`, `"none"` | `"base"` | No |
+
+> **Required:** Provide EITHER `heading` OR `accessibilityLabel`. When no `heading` is visible, `accessibilityLabel` is required for screen readers.
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Any Polaris components or HTML content | Section content |
+
+### ⛔ Common Mistakes
+
+- ❌ `<s-section background="subdued">` — `background` does NOT exist. Styling adapts automatically.
+- ❌ `<s-section padding="large">` — Only `"base"` and `"none"` are valid values.
+- ❌ Using neither `heading` nor `accessibilityLabel` — one is always required.
+
+### Syntax Example
+
+```jsx
+<s-section heading="Order details" accessibilityLabel="Order payment breakdown">
+  <s-text-field label="Name" value="Jane Smith" />
+  <s-section heading="Shipping address">
+    <s-text-field label="City" />
+    <s-text-field label="Postal code" />
+  </s-section>
+</s-section>
+```
+
+### Considerations
+
+- When adding headings inside sections they automatically use a specific style, which helps keep the content organized and clear.
+- Built-in spacing is added between nested sections, as well as between heading and content.
+- Level 1: Display as responsive cards with background color, rounded corners, and shadow effects. Includes outer padding that can be removed when content like `<s-table>` needs to expand to the full width of the section.
+- Nested sections: Don't have any background color or effects by default.
+
+---
+
+## `<s-stack>`
+
+**Description:** Organizes elements horizontally or vertically. The primary layout primitive for grouping related components or controlling spacing.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | Any descriptive text | — | No |
+| `accessibilityRole` | String | Valid ARIA role | `"generic"` | No |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `alignContent` | String | Align content keywords | `"normal"` | No |
+| `alignItems` | String | Align items keywords | `"normal"` | No |
+| `background` | String | `"transparent"`, `"subdued"`, `"base"`, `"strong"` | `"transparent"` | No |
+| `blockSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `border` | String | Border shorthand | `"none"` | No |
+| `borderColor` | String | Color keywords | `""` | No |
+| `borderRadius` | String | `"none"`, `"small"`, `"small-100"`, `"small-200"`, `"base"`, `"large"`, `"large-100"`, `"large-200"` | `"none"` | No |
+| `borderStyle` | String | Border style keywords | `""` | No |
+| `borderWidth` | String | Border width keywords | `""` | No |
+| `columnGap` | String | Spacing tokens | `""` | No |
+| `direction` | String | `"block"` (vertical), `"inline"` (horizontal) or responsive | `"block"` | No |
+| `display` | String | `"auto"`, `"none"` | `"auto"` | No |
+| `gap` | String | Spacing tokens or responsive value | `"none"` | No |
+| `inlineSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `justifyContent` | String | Justify content keywords | `"normal"` | No |
+| `maxBlockSize` | String | Size units or `"none"` | `"none"` | No |
+| `maxInlineSize` | String | Size units or `"none"` | `"none"` | No |
+| `minBlockSize` | String | Size units | `"0"` | No |
+| `minInlineSize` | String | Size units | `"0"` | No |
+| `overflow` | String | `"visible"`, `"hidden"` | `"visible"` | No |
+| `padding` | String | Spacing tokens or 1-to-4 value shorthand | `"none"` | No |
+| `paddingBlock` | String | Spacing tokens | `""` | No |
+| `paddingBlockEnd` | String | Spacing tokens | `""` | No |
+| `paddingBlockStart` | String | Spacing tokens | `""` | No |
+| `paddingInline` | String | Spacing tokens | `""` | No |
+| `paddingInlineEnd` | String | Spacing tokens | `""` | No |
+| `paddingInlineStart` | String | Spacing tokens | `""` | No |
+| `rowGap` | String | Spacing tokens | `""` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Any Polaris components or HTML | Stacked children |
+
+### Useful For
+
+- Placing non-form items in rows or columns when sections don't work for your layout.
+- Controlling the spacing between elements.
+- For form layouts where you need multiple input fields on the same row, use `<s-grid>` instead.
+
+### Considerations
+
+- Stack doesn't add any padding by default. If you want padding around your stacked elements, use `"base"` to apply the default padding.
+- When spacing becomes limited, Stack will always wrap children to a new line.
+
+### Best Practices
+
+- Use `direction="inline"` with `alignItems="center"` for horizontal icon+text layouts
+- Use `direction="block"` (default) for vertical stacking of form fields or content blocks
+- Use smaller gaps between small elements and larger gaps between big ones.
+- Maintain consistent spacing in stacks across all pages of your app.
+
+### Syntax Example
+
+```jsx
+<s-stack direction="inline" gap="base" alignItems="center">
+  <s-spinner accessibilityLabel="Saving" />
+  <s-text>Saving changes...</s-text>
+</s-stack>
+```
+
+---
+
+## `<s-table>`
+
+**Description:** Displays data clearly in rows and columns for viewing, analyzing, and comparing information.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `hasNextPage` | Boolean | Presence = `true` | `false` | No |
+| `hasPreviousPage` | Boolean | Presence = `true` | `false` | No |
+| `loading` | Boolean | Presence = `true` | `false` | No |
+| `paginate` | Boolean | Presence = `true` | `false` | No |
+| `variant` | String | `"auto"`, `"list"`, `"table"` | `"auto"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTMLElement | The content of the Table |
+| `filters` | HTMLElement | Additional filters to display (e.g. `<s-search-field>`) |
+
+### DOM Events
+
+`nextpage`, `previouspage`
+
+### Sub-components
+
+#### `<s-table-header-row>`
+
+Container for header cells.
+
+**Slots:**
+- `children` (default): Contents of the table heading row; should be `<s-table-header>` components.
+
+#### `<s-table-header>`
+
+Individual header cell for column names at the top of a table.
+
+**Properties:**
+- `format`: String (`"base"`, `"currency"`, `"numeric"`)
+- `listSlot`: String (`"primary"`, `"secondary"`, `"kicker"`, `"inline"`, `"labeled"`) — Default: `'labeled'`
+
+**Slots:**
+- `children` (default): The heading of the column in the table variant, and the label of its data in list variant.
+
+#### `<s-table-body>`
+
+Define the main content area of a table.
+
+**Slots:**
+- `children` (default): The body of the table.
+
+#### `<s-table-row>`
+
+Display a row of data within the body of a table.
+
+**Properties:**
+- `clickDelegate`: String — The ID of an interactive element in the row that will be the target of the click when the row is clicked.
+
+**Slots:**
+- `children` (default): The content of a `<s-table-row>`, which should be `<s-table-cell>` components.
+
+#### `<s-table-cell>`
+
+Individual data cell.
+
+**Slots:**
+- `children` (default): The content of the table cell.
+
+### Best Practices
+
+- Use when displaying data with 3 or more attributes per item
+- All items should share the same structure and attributes
+- Don't use when data varies significantly between items (use a list instead)
+- Tables automatically transform into lists on mobile devices
+
+### Syntax Example
+
+```jsx
+<s-section padding="none">
+  <s-table>
+    <s-table-header-row>
+      <s-table-header>Name</s-table-header>
+      <s-table-header>Email</s-table-header>
+      <s-table-header format="numeric">Orders placed</s-table-header>
+      <s-table-header>Phone</s-table-header>
+    </s-table-header-row>
+    <s-table-body>
+      <s-table-row>
+        <s-table-cell>John Smith</s-table-cell>
+        <s-table-cell>john@example.com</s-table-cell>
+        <s-table-cell>23</s-table-cell>
+        <s-table-cell>123-456-7890</s-table-cell>
+      </s-table-row>
+      <s-table-row>
+        <s-table-cell>Jane Johnson</s-table-cell>
+        <s-table-cell>jane@example.com</s-table-cell>
+        <s-table-cell>15</s-table-cell>
+        <s-table-cell>234-567-8901</s-table-cell>
+      </s-table-row>
+    </s-table-body>
+  </s-table>
+</s-section>
+```
+
+---
+
+---
+
+# CATEGORY: MEDIA AND VISUALS
+
+---
+
+## `<s-avatar>`
+
+**Description:** Shows a user's profile image or initials in a compact visual element.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `alt` | String | Alternative text | — | No |
+| `initials` | String | 1-2 letters | — | No |
+| `size` | String | `"small"`, `"small-200"`, `"base"`, `"large"`, `"large-200"` | `"base"` | No |
+| `src` | String | Valid image URL | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`error`, `load`
+
+### Useful For
+
+- Identifying individuals or businesses
+- Representing merchants, customers, or other entities visually
+- Seeing visual indicators of people or businesses in lists, tables, or cards
+
+### Best Practices
+
+- `small-200`: use in tightly condensed layouts
+- `small`: use when the base size is too big for the layout, or when the avatar has less importance
+- `base`: use as the default size
+- `large`: use when an avatar is a focal point, such as on a single customer card
+- `large-200`: use when extra emphasis is required
+
+### Content Guidelines
+
+For avatars, we recommend using a format that describes what will show in the image:
+- `alt="Person's name"` if avatar represents a person
+- `alt="Business's name"` if avatar represents a business
+- `alt=""` if the name appears next to the avatar as text
+
+### Syntax Example
+
+```jsx
+<s-avatar alt="John Doe" initials="JD" />
+```
+
+---
+
+## `<s-icon>`
+
+**Description:** Renders a graphic symbol to visually communicate core parts of the product and available actions.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `color` | String | `"base"`, `"subdued"` | `"base"` | No |
+| `interestFor` | String | ID of a component that should respond to interest (hover/focus) | — | No |
+| `size` | String | `"small"`, `"base"` | `"base"` | No |
+| `tone` | String | `"info"`, `"success"`, `"warning"`, `"critical"`, `"auto"`, `"neutral"`, `"caution"` | `"auto"` | No |
+| `type` | String | Valid Shopify icon name (e.g., `"check"`, `"plus"`, `"home"`, `"delete"`, `"edit"`, `"search"`, `"notification"`, `"product"`) | — | Yes |
+
+### Slots
+
+None — self-closing element.
+
+### Useful For
+
+- Orienting themselves and understanding available actions
+- Quickly identifying information and recognizing patterns
+
+### Best Practices
+
+- Use the same icon consistently for the same meaning
+- Appear next to related text labels
+- Only be used when their meaning is clear
+
+### Syntax Example
+
+```jsx
+<s-stack direction="inline" gap="base">
+  <s-icon type="home" />
+  <s-icon type="order" />
+  <s-icon type="product" />
+  <s-icon type="settings" />
+</s-stack>
+```
+
+---
+
+## `<s-image>`
+
+**Description:** Embeds an image within the interface and controls its presentation. Use to visually illustrate concepts, showcase products, or support user tasks and interactions.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityRole` | String | `"none"`, `"presentation"`, `"img"` | `"img"` | No |
+| `alt` | String | Alternative text description | `""` | No |
+| `aspectRatio` | String | Aspect ratio (e.g., `"1/1"`, `"16/9"`, `"0.5"`) | `"1/1"` | No |
+| `border` | String | Border shorthand | `"none"` | No |
+| `borderColor` | String | Color keywords | `""` | No |
+| `borderRadius` | String | Border radii keywords | `"none"` | No |
+| `borderStyle` | String | Border style keywords | `""` | No |
+| `borderWidth` | String | Border width keywords | `""` | No |
+| `inlineSize` | String | `"auto"`, `"fill"` | `"fill"` | No |
+| `loading` | String | `"eager"`, `"lazy"` | `"eager"` | No |
+| `objectFit` | String | `"contain"`, `"cover"` | `"contain"` | No |
+| `sizes` | String | Set of media conditions and sizes | — | No |
+| `src` | String | Valid image URL | — | No |
+| `srcSet` | String | Set of image sources | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`error`, `load`
+
+### Useful For
+
+- Adding illustrations and photos.
+
+### Best Practices
+
+- Use high-resolution, optimized images
+- Use intentionally to add clarity and guide users
+
+### Content Guidelines
+
+Alt text should be accurate, concise, and descriptive:
+- Indicate it's an image: `"Image of"`, `"Photo of"`
+- Focus on description: `"Image of a woman with curly brown hair smiling"`
+
+### Syntax Example
+
+```jsx
+<s-image
+  src="https://cdn.shopify.com/static/images/polaris/image-wc_src.png"
+  alt="Four pixelated characters ready to build amazing Shopify apps"
+  aspectRatio="59/161"
+  inlineSize="auto"
+ />
+```
+
+---
+
+## `<s-thumbnail>`
+
+**Description:** Displays a small preview image representing content, products, or media.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `alt` | String | Descriptive alt text | `""` | No |
+| `size` | String | `"small"`, `"small-200"`, `"small-100"`, `"base"`, `"large"`, `"large-100"` | `"base"` | No |
+| `src` | String | Valid image URL | — | No |
+
+### Slots
+
+None — self-closing element.
+
+### DOM Events
+
+`error`, `load`
+
+### Useful For
+
+- Identifying items visually in lists, tables, or cards
+- Seeing a preview of images before uploading or publishing
+- Distinguishing between similar items by their appearance
+- Confirming the correct item is selected
+
+### Best Practices
+
+- `small-200`: use in very small areas
+- `small`: use in small areas
+- `base`: use as the default size
+- `large`: use when thumbnail is a focal point
+
+### Content Guidelines
+
+Alternative text should be accurate, concise, and descriptive:
+- Use "Image of", "Photo of" prefix
+- Be primary visual content: "Image of a woman with curly brown hair smiling"
+- Include relevant emotions: "Image of a woman laughing with her hand on her face"
+
+### Syntax Example
+
+```jsx
+<s-thumbnail
+  alt="White sneakers"
+  src="https://cdn.shopify.com/static/images/polaris/thumbnail-wc_src.jpg"
+ />
+```
+
+---
+
+---
+
+# CATEGORY: OVERLAYS
+
+---
+
+## `<s-modal>`
+
+**Description:** Displays content in an overlay that blocks the rest of the app until dismissed.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | String | Unique ID matching `commandFor` of the trigger button | — | Yes |
+| `heading` | String | Modal title string | — | No |
+| `accessibilityLabel` | String | Overrides heading for screen readers | — | No |
+| `heading` | String | Modal title string | — | No |
+| `id` | String | Unique ID matching `commandFor` of the trigger button | — | Yes |
+| `padding` | String | `"base"`, `"none"` | `"base"` | No |
+| `size` | String | `"small"`, `"small-100"`, `"base"`, `"large"`, `"large-100"` | `"base"` | No |
+
+### Methods
+
+- `hideOverlay()`: Method to hide an overlay.
+- `showOverlay()`: Method to show an overlay.
+- `toggleOverlay()`: Method to toggle the visiblity of an overlay.
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTMLElement | The content of the Modal |
+| `primary-action` | Single `<s-button variant="primary">` | The primary action to perform |
+| `secondary-actions` | `<s-button variant="secondary"/"auto">` | The secondary actions to perform |
+
+### DOM Events
+
+`afterhide`, `aftershow`, `hide`, `show`
+
+### Usage
+
+Modals are closed by default and should be triggered by a button using the `commandFor` attribute. The button's `commandFor` value should match the modal's `id`.
+
+### Useful For
+
+- Focusing on a specific task or piece of information
+- Completing a flow that needs dedicated attention
+- Confirming a significant action before proceeding
+- Viewing information that's only temporarily relevant
+
+### Best Practices
+
+- Use for focused, specific tasks that require merchants to make a decision or acknowledge critical information
+- Include a prominent and clear call to action
+- Don't nest modals (avoid launching one modal from another)
+- Have concise and descriptive title and button text
+- Use thoughtfully and sparingly—don't create unnecessary interruptions
+- Use as a last resort for important decisions, not for contextual tools or actions that could happen on the page directly
+
+### Content Guidelines
+
+- Use 1-3 word titles in sentence case without punctuation
+- Keep body content to 1-2 short sentences
+- For destructive actions, explain the consequences
+- Use clear action verbs for buttons (e.g., "Delete", "Edit") instead of vague language like "Yes" or "OK"
+
+### Syntax Example
+
+```jsx
+<>
+  <s-button commandFor="modal">Open</s-button>
+
+  <s-modal id="modal" heading="Details">
+    <s-paragraph>Displaying more details here.</s-paragraph>
+
+    <s-button slot="secondary-actions" commandFor="modal" command="--hide">
+      Close
+    </s-button>
+    <s-button
+      slot="primary-action"
+      variant="primary"
+      commandFor="modal"
+      command="--hide"
+    >
+      Save
+    </s-button>
+  </s-modal>
+</>
+```
+
+---
+
+## `<s-popover>`
+
+**Description:** Displays content in a non-blocking overlay triggered by a button, appearing spatially next to its trigger.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `blockSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `id` | String | Unique ID matching `commandFor` of the trigger button | — | Yes |
+| `inlineSize` | String | Size units or `"auto"` | `"auto"` | No |
+| `maxBlockSize` | String | Size units or `"none"` | `"none"` | No |
+| `maxInlineSize` | String | Size units or `"none"` | `"none"` | No |
+| `minBlockSize` | String | Size units | `"0"` | No |
+| `minInlineSize` | String | Size units | `"0"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | Any Polaris components or HTML | Popover content |
+
+### DOM Events
+
+`afterhide`, `aftershow`, `aftertoggle`, `hide`, `show`, `toggle`
+
+### Usage
+
+Popovers are closed by default and should be triggered by a button using the `commandFor` attribute. The button's `commandFor` value should match the popover's `id`. The popover's position is determined by the button that triggers it.
+
+### Best Practices
+
+- Use for secondary or less important information and actions since they're hidden until triggered
+- Contain actions that share a relationship to each other
+- Be triggered by a clearly labeled default or tertiary button
+
+### Content Guidelines
+
+- Use clear action verbs in the {verb}+{noun} format (e.g., "Create order", "Edit HTML")
+- Avoid unnecessary words like "the", "an", or "a"
+
+### Syntax Example
+
+```jsx
+<>
+  <s-button commandFor="product-options-popover">Product options</s-button>
+
+  <s-popover id="product-options-popover">
+    <s-stack direction="block">
+      <s-button variant="tertiary">Import</s-button>
+      <s-button variant="tertiary">Export</s-button>
+    </s-stack>
+  </s-popover>
+</>
+```
+
+---
+
+---
+
+# CATEGORY: STRUCTURE
+
+---
+
+## `<s-page>`
+
+**Description:** The main container for placing content in your app. Adds global padding, background color, and internal layout for Shopify Admin. Every app page should be wrapped in `<s-page>`.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `heading` | String | The main page heading | — | No |
+| `inlineSize` | String | `"small"`, `"base"`, `"large"` | `"base"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `aside` | HTMLElement | The content to display in the aside section of the page (only rendered when `inlineSize="base"`) |
+| `breadcrumb-actions` | `<s-link>` components | Navigations back actions for the page |
+| `children` (default) | HTMLElement | The content of the Page |
+| `primary-action` | Single `<s-button variant="primary">` | The primary action for the page |
+| `secondary-actions` | `<s-button-group>`, `<s-button variant="secondary"/"auto">` | Secondary actions for the page |
+
+### Best Practices
+
+- Always provide a title that describes the current page
+- Include breadcrumbs when the page is part of a flow
+- Include page actions in the header only if they are relevant to the entire page
+- Include no more than one primary action and 3 secondary actions per page
+- Don't include any actions at the bottom of the page
+- Only **ONE** primary action button per page
+- Use `breadcrumb-actions` slot with `<s-link>` for back navigation — NOT a `backAction` property
+- The `aside` slot is only rendered when `inlineSize="base"`
+- `inlineSize="large"` gives full width with whitespace margins
+
+### Content Guidelines
+
+- Use sentence case and avoid unnecessary words
+- Don't include punctuation like periods or exclamation marks
+- Page titles should clearly communicate the page purpose
+- Page actions should use a verb or verb + noun phrase (e.g., "Create store", "Edit product")
+
+### ⛔ Common Mistakes
+
+- ❌ `<s-page title="...">` — The property is `heading`, NOT `title`.
+- ❌ `<s-page backAction="/">` — `backAction` does NOT exist. Use `breadcrumb-actions` slot with `<s-link>`.
+- ❌ Multiple `<s-button variant="primary">` in `primary-action` — only ONE accepted.
+
+### Syntax Example
+
+```jsx
+<s-page heading="Products">
+  <s-section>
+    <s-text>Hello World</s-text>
+  </s-section>
+</s-page>
+```
+
+---
+
+---
+
+# CATEGORY: TYPOGRAPHY AND CONTENT
+
+---
+
+## `<s-chip>`
+
+**Description:** Represents a set of user-supplied keywords that help label, organize, and categorize objects. Used to categorize or highlight content attributes. They are often displayed near the content they classify, enhancing discoverability by allowing users to identify items with similar properties.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityLabel` | String | A label that describes the purpose or contents of the Chip | — | No |
+| `color` | String | Color keywords | `"base"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTMLElement | The content of the Chip. |
+| `graphic` | `<s-icon>` ONLY | The graphic to display in the chip |
+
+### Useful For
+
+- Labeling, organizing, and categorizing objects
+- Highlighting content attributes
+- Enhancing discoverability by identifying items with similar properties
+
+### Best Practices
+
+- `subdued`: use for secondary or less important information
+- `base`: use as default color
+- `strong`: use for important or verified status
+- Text truncates automatically, keep labels short to avoid truncation
+- Chips are static indicators, not interactive or dismissible. For interactive chips, use `ClickableChip`
+- Add icons to graphic slot to provide visual context
+- Display chips near the content they classify
+
+### Content Guidelines
+
+Chip labels should:
+- Be short and concise to avoid truncation
+- Use `accessibilityLabel` to describe purpose for screen readers
+- Common status labels: Active, Draft, Published, Verified
+- Common category labels: Product type, Collection, Tag name
+
+### Syntax Example
+
+```jsx
+<s-chip>Chip</s-chip>
+```
+
+---
+
+## `<s-heading>`
+
+**Description:** Renders hierarchical titles to communicate the structure and organization of page content. Heading levels adjust automatically based on nesting within parent Section components, ensuring a meaningful and accessible page outline.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityRole` | String | `"none"`, `"presentation"`, `"heading"` | `"heading"` | No |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `lineClamp` | Number | Integer | `Infinity` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTMLElement | The content of the Heading. |
+
+### Useful For
+
+- Creating titles and subtitles for your content that are consistent across your app.
+- Helping users with visual impairments navigate through content effectively using assistive technologies like screen readers.
+
+### Considerations
+
+- The level of the heading is automatically determined by how deeply it's nested inside other components, starting from h2.
+- Default to using the heading property in `<s-section>`. The `<s-heading>` component should only be used if you need to implement a custom layout for your heading in the UI.
+
+### Best Practices
+
+- Use short headings to make your content scannable.
+- Use plain and clear terms.
+- Don't use jargon or technical language.
+- Don't use different terms to describe the same thing.
+- Don't duplicate content.
+
+### Syntax Example
+
+```jsx
+<s-heading>Online store dashboard</s-heading>
+```
+
+---
+
+## `<s-paragraph>`
+
+**Description:** Displays a block of text and can contain inline elements such as buttons, links, or emphasized text. Use to present standalone blocks of content as opposed to inline text.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `color` | String | `"base"`, `"subdued"` | `"base"` | No |
+| `dir` | String | `""`, `"auto"`, `"ltr"`, `"rtl"` | `""` | No |
+| `fontVariantNumeric` | String | `"auto"`, `"normal"`, `"tabular-nums"` | `"auto"` | No |
+| `lineClamp` | Number | Integer | `Infinity` | No |
+| `tone` | String | `"info"`, `"success"`, `"warning"`, `"critical"`, `"auto"`, `"neutral"`, `"caution"` | `"auto"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTMLElement | The content of the Paragraph. |
+
+### Useful For
+
+- Displaying text content in a paragraph format.
+- Grouping elements with the same style. For instance, icons inside a paragraph will automatically adopt the paragraph's tone.
+
+### Best Practices
+
+- Use short paragraphs to make your content scannable.
+- Use plain and clear terms.
+- Don't use jargon or technical language.
+- Don't use different terms to describe the same thing.
+- Don't duplicate content.
+
+### Syntax Example
+
+```jsx
+<s-paragraph>
+  Shopify POS is the easiest way to sell your products in person. Available for
+  iPad, iPhone, and Android.
+</s-paragraph>
+```
+
+---
+
+## `<s-text>`
+
+**Description:** Displays inline text with specific visual styles or tones. Use to emphasize or differentiate words or phrases within a Paragraph or other block-level components.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `accessibilityVisibility` | String | `"visible"`, `"hidden"`, `"exclusive"` | `"visible"` | No |
+| `color` | String | `"base"`, `"subdued"` | `"base"` | No |
+| `dir` | String | `""`, `"auto"`, `"ltr"`, `"rtl"` | `""` | No |
+| `fontVariantNumeric` | String | `"auto"`, `"normal"`, `"tabular-nums"` | `"auto"` | No |
+| `interestFor` | String | ID of a component that should respond to interest (e.g. hover and focus) | — | No |
+| `tone` | String | `"info"`, `"success"`, `"warning"`, `"critical"`, `"auto"`, `"neutral"`, `"caution"` | `"auto"` | No |
+| `type` | String | `"strong"`, `"generic"`, `"address"`, `"redundant"` | `"generic"` | No |
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | HTMLElement | The content of the Text. |
+
+### Useful For
+
+- Adding inline text elements such as labels or line errors.
+- Applying different visual tones and text styles to specific words or phrases within a `<s-paragraph>`, such as a strong type or critical tone.
+
+### Best Practices
+
+- Text elements display inline and will flow on the same line when placed next to each other. To stack multiple text elements vertically, wrap them in a `<s-stack>` container or use multiple `<s-paragraph>` components.
+- Use plain and clear terms.
+- Don't use jargon or technical language.
+- Don't use different terms to describe the same thing.
+- Don't duplicate content.
+
+### Syntax Example
+
+```jsx
+<s-paragraph>
+  <s-text type="strong">Name: </s-text>
+  <s-text>Jane Doe</s-text>
+</s-paragraph>
+```
+
+---
+
+## `<s-tooltip>`
+
+**Description:** Displays helpful information in a small overlay when users hover or focus on an element. Use to provide additional context without cluttering the interface.
+
+### Slots
+
+| Slot | Accepts | Description |
+| :--- | :--- | :--- |
+| `children` (default) | `<s-text>`, `<s-paragraph>`, raw textContent | The content of the Tooltip. |
+
+### Usage
+
+Tooltips only render on devices with a pointer and do not display on mobile devices.
+
+### Best Practices
+
+- Use for additional, non-essential context only
+- Provide for icon-only buttons or buttons with keyboard shortcuts
+- Keep content concise and in sentence case
+- Don't use for critical information, errors, or blocking messages
+- Don't contain any links or buttons
+- Use sparingly. If you need many tooltips, clarify the design and language instead
+
+### Syntax Example
+
+```jsx
+<>
+  <s-tooltip id="bold-tooltip">Bold</s-tooltip>
+  <s-button interestFor="bold-tooltip" accessibilityLabel="Bold">
+    B
+  </s-button>
+</>
+```
+
+---
+
+---
+
+# QUICK REFERENCE: COMPONENT CHEAT SHEET
+
+| Component | Use For | Key Props |
+| :--- | :--- | :--- |
+| `<s-page>` | Root page wrapper | `heading`, `inlineSize` |
+| `<s-section>` | Group related content | `heading`, `accessibilityLabel`, `padding` |
+| `<s-stack>` | Layout (flex-like) | `direction`, `gap`, `alignItems`, `justifyContent` |
+| `<s-grid>` | Grid layouts | `gridTemplateColumns`, `gap` |
+| `<s-box>` | Generic container | `padding`, `background`, `border`, `borderRadius` |
+| `<s-button>` | Actions | `variant`, `tone`, `icon`, `command`, `commandFor` |
+| `<s-button-group>` | Grouped actions | `primary-action` slot, `secondary-actions` slot |
+| `<s-link>` | Navigation | `href`, `target`, `tone` |
+| `<s-menu>` | Dropdown actions | `id`, trigger via `commandFor` |
+| `<s-modal>` | Blocking overlay | `id`, `heading`, trigger via `commandFor` |
+| `<s-popover>` | Non-blocking overlay | `id`, trigger via `commandFor` |
+| `<s-banner>` | Notifications | `tone`, `heading`, `dismissible` |
+| `<s-badge>` | Status labels | `tone`, `icon` |
+| `<s-spinner>` | Loading state | `accessibilityLabel` (required), `size` |
+| `<s-text-field>` | Short text input | `label`, `name`, `prefix`, `suffix`, `details` |
+| `<s-text-area>` | Long text input | `label`, `name`, `maxlength` |
+| `<s-select>` | Dropdown select | `label`, `name`, `<s-option>` children |
+| `<s-checkbox>` | Boolean selection | `label`, `name`, `value`, `checked` |
+| `<s-switch>` | Toggle on/off | `label`, `name`, `checked` |
+| `<s-choice-list>` | Radio/checkbox group | `label`, `name`, `<s-choice>` children |
+| `<s-email-field>` | Email input | `label`, `name` |
+| `<s-number-field>` | Numeric input | `label`, `name`, `min`, `max`, `step` |
+| `<s-money-field>` | Currency input | `label`, `name`, `currency` |
+| `<s-date-field>` | Date input | `label`, `name`, `value` (YYYY-MM-DD) |
+| `<s-date-picker>` | Calendar picker | `type`, `name`, `value`, `view` |
+| `<s-search-field>` | Search input | `label`, `name`, `placeholder` |
+| `<s-password-field>` | Password input | `label`, `name`, `autocomplete` |
+| `<s-url-field>` | URL input | `label`, `name` |
+| `<s-drop-zone>` | File upload | `label`, `name`, `accept`, `multiple` |
+| `<s-color-field>` | Color with text input | `label`, `name`, `value` |
+| `<s-color-picker>` | Visual color palette | `name`, `value` |
+| `<s-text>` | Inline text styling | `tone`, `color`, `weight`, `type` |
+| `<s-paragraph>` | Block text | `tone`, `color`, `alignment` |
+| `<s-heading>` | Section titles | Auto-levels via nesting |
+| `<s-chip>` | Non-interactive label | `color`, `graphic` slot |
+| `<s-clickable-chip>` | Interactive label/filter | `color`, `removable`, `href` |
+| `<s-tooltip>` | Contextual hover info | `id`, link trigger via `interestFor` |
+| `<s-icon>` | Graphic symbol | `type` (required), `size` |
+| `<s-avatar>` | Profile image/initials | `name`, `src`, `size` |
+| `<s-image>` | Full image embed | `src`, `alt` (required) |
+| `<s-thumbnail>` | Small image preview | `src`, `alt` (required), `size` |
+| `<s-table>` | Data table | Sub-components: header-row, body, row, cell |
+| `<s-divider>` | Visual separator | `direction`, `color` |
+
+---
+
+## APP BRIDGE — REACT COMPONENTS
+
+> These components are imported from `@shopify/app-bridge-react`, NOT from Polaris. They use **React PascalCase** component names (`<Modal>`, `<TitleBar>`), not `s-` prefixed web component tags. They communicate with the Shopify Admin shell and render outside your app's React tree.
+
+---
+
+## `<Modal>` (App Bridge React)
+
+**Import:** `import { Modal } from '@shopify/app-bridge-react'`
+
+**Description:** Displays a full overlay that prevents interaction with the rest of the app until dismissed. Creates a React portal automatically so Polaris and React components render correctly inside the modal without needing a separate App Provider wrapper.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | String | Any unique string — used to control the modal imperatively via `shopify.modal.show('id')` | — | Yes |
+| `variant` | String | `"small"`, `"base"`, `"large"`, `"max"` | `"base"` | No |
+| `src` | String | Any same-origin URL — loads the URL in an iframe inside the modal instead of rendering children directly | — | No |
+| `open` | Boolean | `true` / `false` — React-controlled open state (alternative to imperative `shopify.modal.show`) | `false` | No |
+| `onShow` | Function | Callback `() => void` — called when the modal is opened | — | No |
+| `onHide` | Function | Callback `() => void` — called when the modal is closed | — | No |
+
+### Children / Slots
+- **Default children**: Any React/HTML content for the modal body. Only a **single root element** is permitted (wrap multiple elements in a `<div>` or `<>`).
+- **`<TitleBar>`** (from `@shopify/app-bridge-react`): Place inside `<Modal>` to set the modal title and footer action buttons. Modal accepts at most **one** `<TitleBar>` child.
+- **`src` modal**: When `src` is set, all children except `<TitleBar>` are ignored. The URL is loaded in an iframe.
+
+### Imperative API (`shopify` global)
+- `shopify.modal.show('modal-id')` — shows the modal.
+- `shopify.modal.hide('modal-id')` — hides the modal.
+- `shopify.modal.toggle('modal-id')` — toggles modal visibility.
+- Also accessible as instance methods: `document.getElementById('modal-id').show()` / `.hide()` / `.toggle()`.
+
+### DOM Events
+- `show`: Fires when the modal becomes visible.
+- `hide`: Fires when the modal is dismissed.
+
+### Key Rules
+- **Do NOT use** the old `title`, `message`, `primaryAction`, `secondaryActions`, or `size` props — these have been removed. Use `<TitleBar>` children for title and actions instead.
+- **Do NOT use** `onClose` — it has been renamed to `onHide`.
+- `variant="max"` can only be set **before** the modal is shown. After opening, only `"small"`, `"base"`, and `"large"` can be toggled.
+- For complex content or third-party libraries (e.g. drag-and-drop), use `src` modal instead of inline children.
+
+### Syntax Example (JS/JSX)
+```jsx
+import { Modal, TitleBar, useAppBridge } from '@shopify/app-bridge-react';
+
+export function DeleteModal() {
+  const shopify = useAppBridge();
+
+  return (
+    <>
+      <button onClick={() => shopify.modal.show('delete-modal')}>
+        Delete product
+      </button>
+
+      <Modal id="delete-modal" onHide={() => console.log('closed')}>
+        <p style={{ padding: '1rem' }}>
+          If you delete this resource, it can't be undone.
+        </p>
+        <TitleBar title="Delete this resource">
+          <button
+            variant="primary"
+            tone="critical"
+            onClick={() => console.log('Deleting')}
+          >
+            Delete
+          </button>
+          <button onClick={() => shopify.modal.hide('delete-modal')}>
+            Cancel
+          </button>
+        </TitleBar>
+      </Modal>
+    </>
+  );
+}
+```
+
+### Syntax Example — React-controlled open state (JS/JSX)
+```jsx
+import { useState } from 'react';
+import { Modal, TitleBar } from '@shopify/app-bridge-react';
+
+export function ControlledModal() {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <>
+      <button onClick={() => setOpen(true)}>Open</button>
+      <Modal id="my-modal" open={open}>
+        <p>Modal content here.</p>
+        <TitleBar title="My Modal">
+          <button onClick={() => setOpen(false)}>Close</button>
+        </TitleBar>
+      </Modal>
+    </>
+  );
+}
+```
+
+### Syntax Example — src modal with cross-frame communication (JS/JSX)
+```jsx
+import { Modal, TitleBar, useAppBridge } from '@shopify/app-bridge-react';
+
+export function SrcModal() {
+  const shopify = useAppBridge();
+
+  return (
+    <>
+      <button onClick={() => shopify.modal.show('src-modal')}>
+        Open iframe modal
+      </button>
+      <Modal id="src-modal" src="/my-modal-route" variant="large">
+        <TitleBar title="My Route">
+          <button variant="primary">Save</button>
+          <button onClick={() => shopify.modal.hide('src-modal')}>
+            Cancel
+          </button>
+        </TitleBar>
+      </Modal>
+    </>
+  );
+}
+```
+
+---
+
+## `<TitleBar>` (App Bridge React)
+
+**Import:** `import { TitleBar } from '@shopify/app-bridge-react'`
+
+**Description:** Populates the standardized Shopify Admin title bar with a page title, primary/secondary action buttons, breadcrumb navigation, and grouped action menus. Can be used at the **page level** (renders in the top admin bar) or **inside a `<Modal>`** (renders in the modal header and footer). The same API works in both contexts.
+
+### Allowed Properties
+
+| Property | Type | Allowed Values | Default | Required |
+| :--- | :--- | :--- | :--- | :--- |
+| `title` | String | Any string — sets the page or modal title. Can also be set via `document.title` | — | No |
+
+### Children / Slots
+TitleBar does NOT use `slot=` attributes. All children are plain HTML `<button>` or `<a>` elements with special `variant` attributes to declare their role:
+
+| Child element | `variant` attribute | Purpose |
+| :--- | :--- | :--- |
+| `<button variant="primary">` | `"primary"` | The primary action button (e.g. Save). Max **one** per TitleBar. |
+| `<button>` (no variant) | — | Secondary action button(s). Multiple allowed. |
+| `<button variant="breadcrumb">` | `"breadcrumb"` | Breadcrumb navigation. Renders as a back link. Max **one**. |
+| `<a variant="breadcrumb">` | `"breadcrumb"` | Breadcrumb as an anchor link. |
+| `<section label="…">` | — | Groups secondary buttons into a dropdown menu labelled by the `label` attribute. |
+
+### Button children — additional attributes
+Buttons placed inside `<TitleBar>` accept these attributes:
+
+| Attribute | Type | Allowed Values | Notes |
+| :--- | :--- | :--- | :--- |
+| `variant` | String | `"primary"`, `"breadcrumb"` | Omit for secondary buttons |
+| `tone` | String | `"critical"` | Use on destructive primary actions |
+| `disabled` | Boolean | Presence of attribute = `true` | Disables the button |
+| `loading` | Boolean | Presence of attribute = `true` | Shows loading state |
+| `onClick` | Function | Any JS handler | React event handler |
+
+### Key Rules
+- **Do NOT use** the old `primaryAction`, `secondaryActions`, `actionGroups`, or `breadcrumbs` props — these have been removed. Use `<button>` children with `variant` attributes instead.
+- The `<TitleBar>` at the page level (outside a Modal) renders in the Shopify Admin top bar — it is **not visible inside your app's DOM**.
+- When used inside `<Modal>`, `<TitleBar>` controls the modal's header title and footer action buttons.
+- A `<section label="More actions">` wrapper groups buttons into a dropdown — the `label` attribute is required for accessibility.
+- Only **one** `<button variant="primary">` is permitted per TitleBar.
+- Only **one** `<button variant="breadcrumb">` or `<a variant="breadcrumb">` is permitted per TitleBar.
+
+### Syntax Example — Page-level title bar (JS/JSX)
+```jsx
+import { TitleBar } from '@shopify/app-bridge-react';
+
+export function ProductsPage() {
+  return (
+    <>
+      <TitleBar title="Products">
+        <button variant="primary" onClick={() => console.log('Saving')}>
+          Save
+        </button>
+        <button onClick={() => console.log('Discarding')}>
+          Discard
+        </button>
+      </TitleBar>
+
+      {/* Page content below */}
+    </>
+  );
+}
+```
+
+### Syntax Example — With breadcrumb (JS/JSX)
+```jsx
+import { TitleBar } from '@shopify/app-bridge-react';
+
+export function ProductEditPage() {
+  return (
+    <TitleBar title="Edit product">
+      <button variant="breadcrumb" onClick={() => history.back()}>
+        Products
+      </button>
+      <button variant="primary">Save</button>
+      <button>Discard</button>
+    </TitleBar>
+  );
+}
+```
+
+### Syntax Example — With grouped secondary actions (JS/JSX)
+```jsx
+import { TitleBar } from '@shopify/app-bridge-react';
+
+export function ProductsPageWithMenu() {
+  return (
+    <TitleBar title="Products">
+      <button variant="primary">Save</button>
+      <section label="More actions">
+        <button onClick={() => console.log('Action 1')}>Export</button>
+        <button onClick={() => console.log('Action 2')}>Import</button>
+      </section>
+    </TitleBar>
+  );
+}
+```
+
+### Syntax Example — TitleBar inside Modal (JS/JSX)
+```jsx
+import { Modal, TitleBar, useAppBridge } from '@shopify/app-bridge-react';
+
+export function ConfirmModal() {
+  const shopify = useAppBridge();
+
+  return (
+    <Modal id="confirm-modal">
+      <p>Are you sure you want to proceed?</p>
+      <TitleBar title="Confirm action">
+        <button
+          variant="primary"
+          tone="critical"
+          onClick={() => {
+            console.log('Confirmed');
+            shopify.modal.hide('confirm-modal');
+          }}
+        >
+          Confirm
+        </button>
+        <button onClick={() => shopify.modal.hide('confirm-modal')}>
+          Cancel
+        </button>
+      </TitleBar>
+    </Modal>
+  );
+}
+```
