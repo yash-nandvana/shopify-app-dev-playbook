@@ -1,0 +1,1042 @@
+---
+description: Polaris UI Patterns Guide — Strict patterns for page templates, compositions, and layout decisions in Shopify embedded apps using Polaris web components and React Router v7 framework mode (JavaScript only).
+globs: ["app/routes/**/*.jsx", "app/components/**/*.jsx"]
+alwaysApply: false
+---
+
+# Polaris UI Patterns Guide
+
+## Governing Principle
+
+Every page in a Shopify embedded app MUST use one of the four canonical page templates. Every repeating UI block MUST use one of the canonical compositions. Inventing custom patterns when a Polaris pattern exists is a production blocker.
+
+**Pattern + composition = predictable UI. Predictable UI = merchant trust.**
+
+---
+
+## Pattern Architecture
+
+Polaris provides two categories of reusable UI structures:
+
+| Category | What it is | Examples |
+|---|---|---|
+| **Templates** | Full page layouts — the skeleton of an entire route | Homepage, Index, Details, Settings |
+| **Compositions** | Reusable UI blocks that plug into templates | Index Table, Metrics Card, Empty State, Setup Guide |
+
+Templates define the page structure. Compositions fill the sections inside templates.
+
+---
+
+## Decision Framework: Which Template to Use
+
+```
+What is this page for?
+
+Is it the app's landing page / dashboard?
+  → Homepage template
+
+Is it listing a collection of resources?
+  → Index template
+
+Is it creating or editing a single resource?
+  → Details template
+
+Is it configuring app behavior?
+  → Settings template
+
+None of the above?
+  → Consult team lead. Do NOT invent a new template.
+```
+
+---
+
+## Template 1: Homepage
+
+The homepage is the first page merchants see when they open your app. It MUST provide immediate daily value — status updates, key metrics, and clear actions.
+
+**Route file**: `app._index.jsx`
+
+### Structure
+
+```jsx
+import { useState } from "react";
+
+export default function Homepage({ loaderData }) {
+  const { metrics, recentItems } = loaderData;
+  const [bannerVisible, setBannerVisible] = useState(true);
+  const [setupGuideVisible, setSetupGuideVisible] = useState(true);
+
+  return (
+    <s-page>
+      <s-button slot="primary-action">Create puzzle</s-button>
+      <s-button slot="secondary-actions">Browse templates</s-button>
+      <s-button slot="secondary-actions">Import image</s-button>
+
+      {/* === Banner (one at a time, dismissible) === */}
+      {bannerVisible && (
+        <s-banner
+          dismissible
+          onDismiss={() => setBannerVisible(false)}
+        >
+          3 of 5 puzzles created.{" "}
+          <s-link href="#">Upgrade to Pro</s-link> to create unlimited.
+        </s-banner>
+      )}
+
+      {/* === Setup Guide (for new merchants) === */}
+      {/* COMPOSITION: Setup Guide */}
+
+      {/* === Metrics Cards === */}
+      {/* COMPOSITION: Metrics Card */}
+
+      {/* === Callout Card (feature promotions) === */}
+      {/* COMPOSITION: Callout Card */}
+
+      {/* === Media Cards (content previews) === */}
+      {/* COMPOSITION: Media Card */}
+
+      {/* === Footer help === */}
+      {/* COMPOSITION: Footer Help */}
+    </s-page>
+  );
+}
+```
+
+### Homepage Requirements
+
+| Requirement | Rule |
+|---|---|
+| File route | `app._index.jsx` |
+| Page heading | Optional on homepage — s-page renders without heading slot |
+| Primary action | MUST exist — the single most important merchant action |
+| Secondary actions | Up to 2 additional actions |
+| Banner | Maximum ONE at a time. MUST be dismissible. Persist dismissal in localStorage or DB |
+| Metrics | Surface 2–4 key numbers in metrics card composition |
+| Setup guide | Show for new merchants until all steps complete. MUST be dismissible |
+| Footer help | MUST include link to documentation or support |
+
+### Homepage Composition Map
+
+| Section | Composition | Purpose |
+|---|---|---|
+| Top banner | Inline `<s-banner>` | Alerts, upgrade prompts, announcements |
+| Onboarding | Setup Guide | First-time configuration checklist |
+| KPIs | Metrics Card | Key performance indicators at a glance |
+| Feature promotion | Callout Card | Promote upgrades, new features |
+| Content previews | Media Card | Templates, tutorials with visual previews |
+| Help links | Footer Help | Support documentation link |
+
+### Anti-Patterns — Homepage
+
+```
+❌ Homepage without primary action           → Merchants MUST have a clear next step
+❌ Multiple banners displayed simultaneously → Maximum ONE banner at a time
+❌ Non-dismissible banners                   → All banners MUST be dismissible
+❌ Setup guide always visible to all users   → Show ONLY for incomplete onboarding
+❌ Homepage with no metrics or status        → Homepage MUST provide daily value
+❌ Complex forms on homepage                 → Use Settings or Details template for forms
+```
+
+---
+
+## Template 2: Index
+
+The index template displays collections of resources with search, filters, bulk actions, and pagination.
+
+**Route file**: `app.[resources].jsx` (plural noun, e.g., `app.products.jsx`)
+
+### Structure
+
+```jsx
+import { useNavigate, useSearchParams } from "react-router";
+
+export default function ResourceIndex({ loaderData }) {
+  const { items, pageInfo, search, filters } = loaderData;
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  return (
+    <s-page heading="Products">
+      <s-button
+        slot="primary-action"
+        variant="primary"
+        onClick={() => navigate("/app/products/new")}
+      >
+        Create product
+      </s-button>
+      <s-button slot="secondary-actions">Export</s-button>
+      <s-button slot="secondary-actions">Import</s-button>
+
+      {/* Empty state — when NO resources exist at all */}
+      {items.length === 0 && !search && (
+        <s-section accessibilityLabel="Empty state section">
+          <s-grid gap="base" justifyItems="center" paddingBlock="large-400">
+            <s-grid justifyItems="center" maxInlineSize="450px" gap="base">
+              <s-stack alignItems="center">
+                <s-heading>No products yet</s-heading>
+                <s-paragraph>
+                  Create your first product to get started.
+                </s-paragraph>
+              </s-stack>
+              <s-button-group>
+                <s-button slot="primary-action">Create product</s-button>
+              </s-button-group>
+            </s-grid>
+          </s-grid>
+        </s-section>
+      )}
+
+      {/* Index table with search, filters, sort */}
+      {(items.length > 0 || search) && (
+        <s-section padding="none" accessibilityLabel="Products table section">
+          {/* COMPOSITION: Index Table */}
+        </s-section>
+      )}
+
+      {/* Footer help */}
+      <s-stack alignItems="center" paddingBlock="large">
+        <s-text color="subdued">
+          Learn more about{" "}
+          <s-link href="#" target="_blank">managing products</s-link>.
+        </s-text>
+      </s-stack>
+    </s-page>
+  );
+}
+```
+
+### Index Requirements
+
+| Requirement | Rule |
+|---|---|
+| File route | `app.[resources].jsx` — plural noun |
+| Page heading | MUST match the resource type plural (e.g., "Products") |
+| Primary action | "Create [resource]" — MUST exist |
+| Empty state | MUST show when no resources exist (not from filters) |
+| No-results state | MUST show when search/filters produce zero results with clear-filter action |
+| Index table | MUST use Index Table composition for the resource list |
+| Pagination | Cursor-based ONLY — NEVER offset |
+| Search | URL-driven via search params — filters MUST reset pagination |
+| Data loading | ALL data from `loader` — NEVER `useEffect` fetches |
+
+### Anti-Patterns — Index
+
+```
+❌ Client-side filtering of full dataset   → Server-side filtering in loader
+❌ Offset-based pagination                 → Cursor-based ONLY
+❌ Blank page when empty                   → ALWAYS show empty state composition
+❌ Search state not in URL                 → Search MUST be in search params for shareable URLs
+❌ Filters that don't reset pagination     → Filter changes MUST clear cursor
+```
+
+---
+
+## Template 3: Details
+
+The details template creates or edits a single resource with a dual-column layout — primary content left, metadata right.
+
+**Route file**: `app.[resource].$id.jsx` (singular noun, e.g., `app.product.$id.jsx`)
+
+### Structure
+
+```jsx
+import { useState, useCallback } from "react";
+import { useSubmit, useNavigation } from "react-router";
+
+export default function ResourceDetails({ loaderData, actionData }) {
+  const { resource } = loaderData;
+  const submit = useSubmit();
+  const navigation = useNavigation();
+  const isSaving = navigation.state === "submitting";
+
+  // Form state initialized from server data
+  const [name, setName] = useState(resource.name);
+  const [description, setDescription] = useState(resource.description);
+
+  // Dirty tracking against server snapshot
+  const isDirty =
+    name !== resource.name ||
+    description !== resource.description;
+
+  const handleSave = useCallback(() => {
+    const formData = new FormData();
+    formData.set("intent", "save");
+    formData.set("name", name);
+    formData.set("description", description);
+    submit(formData, { method: "post" });
+  }, [name, description, submit]);
+
+  const handleDiscard = useCallback(() => {
+    setName(resource.name);
+    setDescription(resource.description);
+  }, [resource]);
+
+  const errors = actionData?.errors || {};
+
+  return (
+    <form>
+      <s-page heading={resource.name}>
+        {/* Breadcrumbs — REQUIRED on all detail pages */}
+        <s-link slot="breadcrumb-actions" href="/app/products">
+          Products
+        </s-link>
+
+        {/* Secondary actions */}
+        <s-button slot="secondary-actions">Duplicate</s-button>
+        <s-button slot="secondary-actions" tone="critical">Delete</s-button>
+
+        {/* Primary content — left column */}
+        <s-section heading="Product information">
+          <s-grid gap="base">
+            <s-text-field
+              label="Name"
+              name="name"
+              value={name}
+              onInput={(e) => setName(e.target.value)}
+              error={errors.name}
+              details="Customers will see this name when browsing."
+            />
+            <s-text-area
+              label="Description"
+              name="description"
+              value={description}
+              onInput={(e) => setDescription(e.target.value)}
+              error={errors.description}
+            />
+          </s-grid>
+        </s-section>
+
+        {/* Aside — right column (metadata, status) */}
+        <s-section slot="aside" heading="Status">
+          <s-select label="Status" name="status" value={resource.status}>
+            <s-option value="active">Active</s-option>
+            <s-option value="draft">Draft</s-option>
+          </s-select>
+        </s-section>
+
+        {/* COMPOSITION: Footer Help */}
+        <s-stack alignItems="center" paddingBlock="large">
+          <s-text color="subdued">
+            Learn more about{" "}
+            <s-link href="#" target="_blank">products</s-link>.
+          </s-text>
+        </s-stack>
+      </s-page>
+    </form>
+  );
+}
+```
+
+### Details Requirements
+
+| Requirement | Rule |
+|---|---|
+| File route | `app.[resource].$id.jsx` — singular noun with dynamic param |
+| Page heading | Resource name/title |
+| Breadcrumbs | REQUIRED — `<s-link slot="breadcrumb-actions">` back to index |
+| Layout | Two-column: primary content in `<s-section>`, metadata in `<s-section slot="aside">` |
+| Save Bar | MUST use `data-save-bar` attribute on `<form>` OR `<s-contextual-save-bar>` for dirty tracking |
+| Validation | Server-side in `action` — field errors via `error` prop from `actionData` |
+| Danger zone | Destructive actions in secondary-actions slots — MUST confirm via modal |
+
+### Details — `slot="aside"` Convention
+
+The aside slot renders the right sidebar column. Use it for:
+- Status selectors
+- Resource metadata (dates, IDs)
+- Related resource summaries
+- Image/media preview
+
+```jsx
+{/* Aside sections — right column */}
+<s-section slot="aside" heading="Status">
+  <s-select label="Status" name="status" value="active">
+    <s-option value="active">Active</s-option>
+    <s-option value="draft">Draft</s-option>
+  </s-select>
+</s-section>
+
+<s-section slot="aside" heading="Summary">
+  <s-text color="subdued">Created: Jan 15, 2025</s-text>
+  <s-text color="subdued">Updated: Mar 20, 2025</s-text>
+</s-section>
+```
+
+### Anti-Patterns — Details
+
+```
+❌ Detail page without breadcrumbs          → ALWAYS include breadcrumb navigation
+❌ Single-column layout for edit pages      → Use aside slot for metadata
+❌ Client-side validation only              → Server-side validation in action is the authority
+❌ Direct fetch() for mutations             → Use React Router submit() via form
+❌ No save/discard mechanism                → MUST use save bar or data-save-bar
+❌ Delete without modal confirmation        → Destructive actions MUST confirm
+```
+
+---
+
+## Template 4: Settings
+
+The settings template configures app behavior with grouped options, contextual help, and save protection.
+
+**Route file**: `app.settings.jsx`
+
+### Structure
+
+```jsx
+export default function SettingsPage({ loaderData, actionData }) {
+  const { settings } = loaderData;
+
+  return (
+    <form data-save-bar>
+      <s-page heading="Settings" inlineSize="small">
+
+        {/* Settings group 1 */}
+        <s-section heading="Store Information">
+          <s-text-field
+            label="Store name"
+            name="store-name"
+            value={settings.storeName}
+          />
+          <s-text-field
+            label="Business address"
+            name="address"
+            value={settings.address}
+          />
+        </s-section>
+
+        {/* Settings group 2 — toggles */}
+        <s-section heading="Notifications">
+          <s-switch
+            label="Email notifications"
+            name="email-notifications"
+            checked={settings.emailNotifications}
+            details="Receive email alerts when important events occur."
+          />
+          <s-switch
+            label="Weekly reports"
+            name="weekly-reports"
+            checked={settings.weeklyReports}
+            details="Get a summary of your store's performance every Monday."
+          />
+        </s-section>
+
+        {/* Settings group — interstitial navigation */}
+        <s-section heading="Advanced">
+          <s-stack gap="none" border="base" borderRadius="base" overflow="hidden">
+            <s-clickable
+              padding="small-100"
+              href="/app/settings/integrations"
+              accessibilityLabel="Manage integrations"
+            >
+              <s-grid gridTemplateColumns="1fr auto" alignItems="center" gap="base">
+                <s-box>
+                  <s-heading>Integrations</s-heading>
+                  <s-paragraph color="subdued">
+                    Connect third-party services and APIs.
+                  </s-paragraph>
+                </s-box>
+                <s-icon type="chevron-right" />
+              </s-grid>
+            </s-clickable>
+            <s-box paddingInline="small-100"><s-divider /></s-box>
+            <s-clickable
+              padding="small-100"
+              href="/app/settings/billing"
+              accessibilityLabel="Manage billing settings"
+            >
+              <s-grid gridTemplateColumns="1fr auto" alignItems="center" gap="base">
+                <s-box>
+                  <s-heading>Billing</s-heading>
+                  <s-paragraph color="subdued">
+                    Manage subscription and payment methods.
+                  </s-paragraph>
+                </s-box>
+                <s-icon type="chevron-right" />
+              </s-grid>
+            </s-clickable>
+          </s-stack>
+        </s-section>
+
+        {/* Danger zone — ALWAYS last */}
+        <s-section heading="Tools">
+          <s-stack gap="none" border="base" borderRadius="base" overflow="hidden">
+            <s-box padding="small-100">
+              <s-grid gridTemplateColumns="1fr auto" alignItems="center" gap="base">
+                <s-box>
+                  <s-heading>Reset app settings</s-heading>
+                  <s-paragraph color="subdued">
+                    Reset all settings to defaults. This cannot be undone.
+                  </s-paragraph>
+                </s-box>
+                <s-button tone="critical">Reset</s-button>
+              </s-grid>
+            </s-box>
+          </s-stack>
+        </s-section>
+
+        {/* Footer help */}
+        <s-stack alignItems="center" paddingBlock="large">
+          <s-text color="subdued">
+            Learn more about{" "}
+            <s-link href="#" target="_blank">settings</s-link>.
+          </s-text>
+        </s-stack>
+      </s-page>
+    </form>
+  );
+}
+```
+
+### Settings Requirements
+
+| Requirement | Rule |
+|---|---|
+| File route | `app.settings.jsx` |
+| Page width | `inlineSize="small"` on `<s-page>` — narrower for readability |
+| Save protection | `data-save-bar` on `<form>` — auto-shows save/discard bar on changes |
+| Option grouping | Related settings MUST be in the same `<s-section>` |
+| Toggles | Use `<s-switch>` with `details` prop for contextual explanation |
+| Sub-pages | Use Interstitial Nav composition for drilling into sub-settings |
+| Danger zone | ALWAYS the last section on the page |
+
+### Anti-Patterns — Settings
+
+```
+❌ Settings without save protection           → MUST use data-save-bar or contextual save bar
+❌ Ungrouped settings (everything in one section) → Group related settings into sections
+❌ Full-width settings page                   → Use inlineSize="small" for readability
+❌ Destructive actions at the top             → Danger zone ALWAYS last
+❌ Settings stored only in client state       → ALL settings persist server-side via action
+```
+
+---
+
+## Composition: Index Table
+
+A scannable list with search, filtering, sorting, bulk selection, and row actions.
+
+### When to Use
+
+- Displaying any collection of items merchants need to manage
+- Providing search and filter capabilities for large datasets
+- Enabling bulk operations (activate, archive, delete)
+
+### Structure
+
+```jsx
+<s-section padding="none" accessibilityLabel="Products table section">
+  <s-table>
+    {/* Filters area */}
+    <s-grid slot="filters" gap="small-200" gridTemplateColumns="1fr auto">
+      <s-text-field
+        label="Search products"
+        labelAccessibilityVisibility="exclusive"
+        icon="search"
+        placeholder="Searching all products"
+      />
+      <s-button icon="sort" variant="secondary" accessibilityLabel="Sort" commandFor="sort-actions" />
+      <s-popover id="sort-actions">
+        <s-stack gap="none">
+          <s-box padding="small">
+            <s-choice-list label="Sort by" name="sortBy">
+              <s-choice value="name" selected>Name</s-choice>
+              <s-choice value="date">Date created</s-choice>
+              <s-choice value="status">Status</s-choice>
+            </s-choice-list>
+          </s-box>
+        </s-stack>
+      </s-popover>
+    </s-grid>
+
+    {/* Table header */}
+    <s-table-header-row>
+      <s-table-header listSlot="primary">Name</s-table-header>
+      <s-table-header listSlot="labeled" format="number">Score</s-table-header>
+      <s-table-header listSlot="inline">Status</s-table-header>
+    </s-table-header-row>
+
+    {/* Table body */}
+    <s-table-body>
+      {items.map((item) => (
+        <s-table-row key={item.id} clickDelegate="checkbox">
+          <s-table-cell>
+            <s-stack direction="inline" gap="small-200" alignItems="center">
+              <s-checkbox value={item.id} name="selected" />
+              <s-thumbnail
+                src={item.imageUrl}
+                alt={item.name}
+                size="small"
+              />
+              <s-link href={`/app/products/${item.id}`}>
+                {item.name}
+              </s-link>
+            </s-stack>
+          </s-table-cell>
+          <s-table-cell>{item.score}</s-table-cell>
+          <s-table-cell>
+            <s-badge tone={item.status === "active" ? "success" : "info"}>
+              {item.status}
+            </s-badge>
+          </s-table-cell>
+        </s-table-row>
+      ))}
+    </s-table-body>
+  </s-table>
+</s-section>
+```
+
+### Index Table Rules
+
+| Rule | Rationale |
+|---|---|
+| Search field uses `labelAccessibilityVisibility="exclusive"` | Visually hidden label; icon provides context |
+| `clickDelegate="checkbox"` on rows | Clicking anywhere on the row toggles the checkbox |
+| `listSlot` on headers controls responsive stacking | `primary` stays visible; `labeled`/`inline` stack on small screens |
+| Sort controls use popover pattern | Keeps sort UI contained and dismissible |
+
+---
+
+## Composition: Metrics Card
+
+Highlights key numbers, statistics, or trends for at-a-glance performance data.
+
+### When to Use
+
+- Dashboards and homepages showing KPIs
+- Engagement data (followers, clicks, open rates)
+- Trend visualization with comparative indicators
+
+### Structure
+
+```jsx
+<s-section padding="base">
+  <s-grid
+    gridTemplateColumns="@container (inline-size <= 400px) 1fr, 1fr auto 1fr auto 1fr"
+    gap="small"
+  >
+    <s-clickable href="/app/analytics/designs" paddingBlock="small-400" paddingInline="small-100" borderRadius="base">
+      <s-grid gap="small-300">
+        <s-heading>Total Designs</s-heading>
+        <s-stack direction="inline" gap="small-200">
+          <s-text>156</s-text>
+          <s-badge tone="success" icon="arrow-up">12%</s-badge>
+        </s-stack>
+      </s-grid>
+    </s-clickable>
+    <s-divider direction="block" />
+    <s-clickable href="/app/analytics/sales" paddingBlock="small-400" paddingInline="small-100" borderRadius="base">
+      <s-grid gap="small-300">
+        <s-heading>Units Sold</s-heading>
+        <s-stack direction="inline" gap="small-200">
+          <s-text>2,847</s-text>
+          <s-badge tone="warning">0%</s-badge>
+        </s-stack>
+      </s-grid>
+    </s-clickable>
+    <s-divider direction="block" />
+    <s-clickable href="/app/analytics/returns" paddingBlock="small-400" paddingInline="small-100" borderRadius="base">
+      <s-grid gap="small-300">
+        <s-heading>Return Rate</s-heading>
+        <s-stack direction="inline" gap="small-200">
+          <s-text>2.1%</s-text>
+          <s-badge tone="success" icon="arrow-down">0.3%</s-badge>
+        </s-stack>
+      </s-grid>
+    </s-clickable>
+  </s-grid>
+</s-section>
+```
+
+### Metrics Card Rules
+
+| Rule | Rationale |
+|---|---|
+| 2–4 metrics per card | More than 4 causes information overload |
+| Each metric MUST be clickable to its detail view | Navigation API or href for drill-down |
+| Trend badges MUST use appropriate tone | Green/success for positive, red/critical for negative trends |
+| Responsive grid via `@container` | Single column on small screens, row on large |
+| Dividers between metrics | Visual separation for scannability |
+
+---
+
+## Composition: Empty State
+
+Guides merchants when there's nothing to show yet. Turns blank screens into action prompts.
+
+### When to Use
+
+- First-time users who haven't created any resources
+- Search/filter results that return zero items
+- Feature areas that require activation
+
+### Structure
+
+```jsx
+<s-section accessibilityLabel="Empty state section">
+  <s-grid gap="base" justifyItems="center" paddingBlock="large-400">
+    <s-box maxInlineSize="200px" maxBlockSize="200px">
+      <s-image
+        aspectRatio="1/0.5"
+        src="/assets/empty-state.svg"
+        alt="Illustration of getting started"
+      />
+    </s-box>
+    <s-grid justifyItems="center" maxInlineSize="450px" gap="base">
+      <s-stack alignItems="center">
+        <s-heading>Start creating products</s-heading>
+        <s-paragraph>
+          Create and manage your collection of products for customers to enjoy.
+        </s-paragraph>
+      </s-stack>
+      <s-button-group>
+        <s-button slot="secondary-actions" aria-label="Learn more">
+          Learn more
+        </s-button>
+        <s-button slot="primary-action" aria-label="Create product">
+          Create product
+        </s-button>
+      </s-button-group>
+    </s-grid>
+  </s-grid>
+</s-section>
+```
+
+### Empty State Rules
+
+| Rule | Rationale |
+|---|---|
+| MUST include a heading explaining what belongs here | "No products yet" NOT empty screen |
+| MUST include a description with context | Help merchants understand the purpose |
+| MUST include a primary action CTA | Merchants MUST have a clear next step |
+| MAY include an illustration image | Visual context reinforces the message |
+| Secondary action (e.g., "Learn more") is optional | Links to documentation |
+
+---
+
+## Composition: Setup Guide
+
+Interactive onboarding checklist with progress tracking for new merchants.
+
+### When to Use
+
+- First-time app onboarding
+- Multi-step configuration that merchants complete over time
+- Feature activation requiring sequential steps
+
+### Structure
+
+```jsx
+import { useState } from "react";
+
+const [expanded, setExpanded] = useState({
+  guide: true,
+  step1: true,
+  step2: false,
+  step3: false,
+});
+
+<s-section>
+  <s-grid gap="base">
+    <s-grid gap="small-200">
+      <s-grid gridTemplateColumns="1fr auto auto" gap="small-300" alignItems="center">
+        <s-heading>Setup Guide</s-heading>
+        <s-button
+          accessibilityLabel="Dismiss Guide"
+          variant="tertiary"
+          tone="neutral"
+          icon="x"
+        />
+        <s-button
+          accessibilityLabel="Toggle setup guide"
+          variant="tertiary"
+          tone="neutral"
+          onClick={() => setExpanded({ ...expanded, guide: !expanded.guide })}
+          icon={expanded.guide ? "chevron-up" : "chevron-down"}
+        />
+      </s-grid>
+      <s-paragraph>Use this guide to get your store ready.</s-paragraph>
+      <s-paragraph color="subdued">0 out of 3 steps completed</s-paragraph>
+    </s-grid>
+
+    <s-box
+      borderRadius="base"
+      border="base"
+      background="base"
+      display={expanded.guide ? "auto" : "none"}
+    >
+      {/* Step 1 */}
+      <s-box>
+        <s-grid gridTemplateColumns="1fr auto" gap="base" padding="small">
+          <s-checkbox label="Upload an image" />
+          <s-button
+            variant="tertiary"
+            icon={expanded.step1 ? "chevron-up" : "chevron-down"}
+            onClick={() => setExpanded({ ...expanded, step1: !expanded.step1 })}
+            accessibilityLabel="Toggle step details"
+          />
+        </s-grid>
+        <s-box display={expanded.step1 ? "auto" : "none"} padding="small">
+          <s-grid gap="base" gridTemplateColumns="1fr auto" alignItems="start">
+            <s-stack gap="small-200">
+              <s-paragraph>Choose a high-quality image for your product.</s-paragraph>
+              <s-button>Upload image</s-button>
+            </s-stack>
+            <s-box maxInlineSize="150px">
+              <s-image aspectRatio="4/3" src="/assets/step-1.svg" alt="Upload illustration" />
+            </s-box>
+          </s-grid>
+        </s-box>
+      </s-box>
+      <s-divider />
+
+      {/* Step 2, Step 3 — same pattern */}
+    </s-box>
+  </s-grid>
+</s-section>
+```
+
+### Setup Guide Rules
+
+| Rule | Rationale |
+|---|---|
+| Maximum 5 steps | Beyond 5 causes merchant drop-off |
+| Each step MUST have checkbox, title, description, and action | Consistent structure |
+| Progress indicator MUST update in real time | "2 out of 5 completed" |
+| MUST be dismissible | Merchants may want to complete later |
+| MUST be collapsible | Reduces visual noise after initial view |
+| Persist completion state server-side | Prevents re-showing completed steps |
+
+---
+
+## Composition: Media Card
+
+Pairs visual content (images, videos) with actionable text for feature showcasing or tutorials.
+
+### When to Use
+
+- Introducing features with visual previews
+- Displaying templates/themes with thumbnails
+- Presenting tutorials or guides
+
+### Structure
+
+```jsx
+<s-grid justifyItems="center" alignItems="center" minBlockSize="300px">
+  <s-box border="base" borderRadius="base" overflow="hidden" maxInlineSize="216px">
+    <s-clickable href="/app/templates/mountain">
+      <s-image
+        aspectRatio="1/1"
+        objectFit="cover"
+        alt="Mountain landscape template"
+        src="/assets/template-mountain.jpg"
+      />
+    </s-clickable>
+    <s-divider />
+    <s-grid
+      gridTemplateColumns="1fr auto"
+      background="base"
+      padding="small"
+      gap="small"
+      alignItems="center"
+    >
+      <s-heading>Mountain View</s-heading>
+      <s-button href="/app/templates/mountain" accessibilityLabel="View Mountain View template">
+        View
+      </s-button>
+    </s-grid>
+  </s-box>
+</s-grid>
+```
+
+---
+
+## Composition: Footer Help
+
+A persistent help link at the bottom of every page.
+
+### When to Use
+
+- EVERY page MUST have a footer help link
+
+### Structure
+
+```jsx
+<s-stack alignItems="center" paddingBlock="large">
+  <s-text color="subdued">
+    Learn more about{" "}
+    <s-link href="https://help.example.com/products" target="_blank">
+      managing products
+    </s-link>.
+  </s-text>
+</s-stack>
+```
+
+### Footer Help Rules
+
+| Rule | Rationale |
+|---|---|
+| MUST appear at the bottom of every page | Consistent help access across the app |
+| Link MUST open in new tab (`target="_blank"`) | Merchants shouldn't lose their place |
+| Text MUST be subdued color | De-emphasized — not the primary content |
+| Link text MUST be descriptive | "managing products" NOT "click here" |
+
+---
+
+## Composition: Interstitial Navigation
+
+Navigable list items that link to sub-pages, used for settings drill-down.
+
+### When to Use
+
+- Settings pages with sub-categories
+- Any page where merchants drill into related pages
+
+### Structure
+
+```jsx
+<s-stack gap="none" border="base" borderRadius="base" overflow="hidden">
+  <s-clickable
+    padding="small-100"
+    href="/app/settings/notifications"
+    accessibilityLabel="Manage notification settings"
+  >
+    <s-grid gridTemplateColumns="1fr auto" alignItems="center" gap="base">
+      <s-box>
+        <s-heading>Notifications</s-heading>
+        <s-paragraph color="subdued">
+          Email alerts, weekly reports, and push notifications.
+        </s-paragraph>
+      </s-box>
+      <s-icon type="chevron-right" />
+    </s-grid>
+  </s-clickable>
+  <s-box paddingInline="small-100"><s-divider /></s-box>
+  <s-clickable
+    padding="small-100"
+    href="/app/settings/billing"
+    accessibilityLabel="Manage billing"
+  >
+    <s-grid gridTemplateColumns="1fr auto" alignItems="center" gap="base">
+      <s-box>
+        <s-heading>Billing</s-heading>
+        <s-paragraph color="subdued">
+          Subscription plan, payment methods, and invoices.
+        </s-paragraph>
+      </s-box>
+      <s-icon type="chevron-right" />
+    </s-grid>
+  </s-clickable>
+</s-stack>
+```
+
+### Interstitial Nav Rules
+
+| Rule | Rationale |
+|---|---|
+| Each item MUST use `<s-clickable>` with `href` | Keyboard accessible navigation |
+| Each item MUST have `accessibilityLabel` | Screen readers need context |
+| Chevron-right icon MUST indicate drillable items | Visual affordance for navigation |
+| Dividers between items | Visual separation |
+| Items MUST have heading + description | Two-line format for scannability |
+
+---
+
+## Composition Placement Map
+
+| Template | Required Compositions | Optional Compositions |
+|---|---|---|
+| **Homepage** | Footer Help | Setup Guide, Metrics Card, Callout Card, Media Card, App Card |
+| **Index** | Empty State, Index Table, Footer Help | Metrics Card |
+| **Details** | Footer Help | Resource List |
+| **Settings** | Footer Help | Interstitial Nav, Account Connection |
+
+---
+
+## Layout Rules
+
+### Page Width — `inlineSize` Prop
+
+| Value | Use Case |
+|---|---|
+| (default) | Index pages, dashboards — full available width |
+| `"base"` | Standard content pages — comfortable reading width |
+| `"small"` | Settings pages, simple forms — narrow for focused reading |
+
+### Responsive Grid — `@container`
+
+```jsx
+<s-grid
+  gridTemplateColumns="@container (inline-size <= 400px) 1fr, 1fr 1fr"
+  gap="base"
+>
+  {/* Two columns on large screens, single column on small */}
+</s-grid>
+```
+
+### Aside Layout (Details Pages)
+
+The `slot="aside"` on `<s-section>` creates the right sidebar automatically:
+
+```
+┌────────────────────────┬──────────────┐
+│ Primary Content        │ Aside        │
+│ (s-section)            │ (slot=aside) │
+│                        │              │
+│ Form fields, main info │ Status       │
+│ Pricing, variants      │ Metadata     │
+│                        │ Summary      │
+└────────────────────────┴──────────────┘
+```
+
+---
+
+## Anti-Patterns — Universal
+
+```
+❌ Custom page patterns when a template exists      → Use the 4 canonical templates
+❌ Custom table implementations                     → Use Index Table composition
+❌ Custom onboarding flows                          → Use Setup Guide composition
+❌ Blank screens when no data                       → Use Empty State composition
+❌ Hardcoded stat displays                          → Use Metrics Card composition
+❌ Inline help text at page bottom                  → Use Footer Help composition
+❌ Settings without grouping                        → Use s-section with heading for groups
+❌ Missing breadcrumbs on detail pages              → ALWAYS include breadcrumb navigation
+❌ Missing primary action on index pages            → ALWAYS include "Create [resource]"
+❌ Homepage without daily value (metrics/status)    → Homepage MUST inform, not just navigate
+```
+
+---
+
+## Enforcement Checklist
+
+Every route MUST pass this checklist:
+
+```
+TEMPLATE SELECTION
+  ☐ Route uses one of the 4 canonical templates (Homepage, Index, Details, Settings)
+  ☐ Route file naming follows convention (app._index, app.[resources], app.[resource].$id, app.settings)
+
+COMPOSITIONS
+  ☐ Index pages use Index Table composition for resource lists
+  ☐ Empty states use Empty State composition (not blank screens)
+  ☐ Homepage includes at least one value-providing composition (Metrics, Setup Guide)
+  ☐ Every page includes Footer Help composition
+
+STRUCTURE
+  ☐ Homepage has primary action
+  ☐ Index pages have "Create [resource]" primary action
+  ☐ Details pages have breadcrumb navigation
+  ☐ Settings pages use inlineSize="small" and data-save-bar
+  ☐ Danger zone / destructive actions are the last section
+
+RESPONSIVE
+  ☐ Grids use @container queries for responsive columns
+  ☐ Details pages use slot="aside" for sidebar content
+  ☐ Tables use listSlot for responsive column stacking
+
+DATA FLOW
+  ☐ All data in loader — zero useEffect fetches
+  ☐ All mutations in action — zero direct fetch() calls
+  ☐ Component uses { loaderData, actionData } from props
+```

@@ -1,0 +1,1511 @@
+---
+description: Polaris Components Guide — Strict component architecture, layout enforcement, and interaction patterns for Shopify embedded apps using Polaris web components and React Router v7 framework mode (JavaScript only).
+globs: ["app/routes/**/*.jsx", "app/components/**/*.jsx"]
+alwaysApply: false
+---
+
+# Polaris Components Guide
+
+## Governing Principle
+
+Every Shopify embedded app page MUST be indistinguishable from a native Shopify Admin page. Polaris is not a suggestion layer — it is a constraint system. Every component, spacing token, layout decision, and interaction pattern MUST come from Polaris.
+
+**Violations of this guide are production blockers. No exceptions.**
+
+---
+
+## React Router v7 — Mandatory Framework Conventions
+
+This guide is built on React Router v7 framework mode (the successor to Remix). Every code example follows these rules:
+
+| Convention | Rule |
+|---|---|
+| Language | JavaScript only — NEVER TypeScript |
+| Import source | ALL imports from `"react-router"` — NEVER from `@remix-run/*` or `react-router-dom` |
+| `json()` helper | DEPRECATED — return plain objects from `loader` and `action` |
+| Custom status codes | Use `Response.json(data, { status })` — NEVER the old `json()` helper |
+| Data access | Via `{ loaderData }` destructured from component props — NEVER `useLoaderData()` hook |
+| Action data access | Via `{ actionData }` destructured from component props — NEVER `useActionData()` hook |
+| Navigation | `useNavigate` from `"react-router"` for client-side, `redirect` from `"react-router"` for server-side |
+| URL params | `useSearchParams` from `"react-router"` |
+| Location | `useLocation` from `"react-router"` |
+| Form submission | `useSubmit` from `"react-router"` |
+| Navigation state | `useNavigation` from `"react-router"` |
+
+### Import Template — Every Route File
+
+```jsx
+// ✅ CORRECT — React Router v7 (JavaScript)
+import { redirect } from "react-router";
+import { useNavigate, useSearchParams, useSubmit, useNavigation } from "react-router";
+
+// ❌ NEVER — these are Remix-era imports
+// import { json } from "@remix-run/node";
+// import { useLoaderData, useActionData } from "@remix-run/react";
+```
+
+---
+
+## Decision Framework: Which Page Pattern to Use
+
+```
+Is this page listing multiple resources?
+  → YES → Index / List Page pattern
+  → NO →
+    Is this page creating or editing a single resource?
+      → YES → Detail / Edit Page pattern
+      → NO →
+        Is this page configuring app behavior?
+          → YES → Settings Page pattern
+          → NO →
+            Is this page a dashboard or analytics view?
+              → YES → Dashboard Page pattern (read-only cards, no forms)
+              → NO → Consult team lead. Do NOT invent a new pattern.
+```
+
+---
+
+## Page Structure — Mandatory Root Pattern
+
+Every route component MUST render exactly one `<s-page>` as the root element. No route may render without `<s-page>`. No route may render more than one `<s-page>`.
+
+### Canonical Structure
+
+```jsx
+// app/routes/app.products.jsx
+import { authenticate } from "../shopify.server";
+
+export async function loader({ request }) {
+  const { admin } = await authenticate.admin(request);
+  const response = await admin.graphql(`
+    query { shop { name } }
+  `);
+  const data = await response.json();
+  return { shopName: data.data.shop.name };
+}
+
+export default function PageRoute({ loaderData }) {
+  const { shopName } = loaderData;
+
+  return (
+    <s-page>
+      <span slot="title">Page Title</span>
+      <s-button slot="primary-action" variant="primary">
+        Primary Action
+      </s-button>
+
+      {/* Breadcrumbs — REQUIRED on all non-index pages */}
+      <s-breadcrumbs slot="breadcrumbs">
+        <s-link href="/parent">Parent</s-link>
+      </s-breadcrumbs>
+
+      {/* Page body: cards stacked vertically via s-stack */}
+      <s-stack gap="400">
+        <s-card>
+          <span slot="title">Section A</span>
+          {/* content */}
+        </s-card>
+
+        <s-card>
+          <span slot="title">Section B</span>
+          {/* content */}
+        </s-card>
+      </s-stack>
+    </s-page>
+  );
+}
+```
+
+### Structural Rules
+
+| Rule | Enforcement |
+|---|---|
+| One `<s-page>` per route | Hard requirement — no exceptions |
+| Page title via `<span slot="title">` | MUST be present on every page |
+| Primary action via `slot="primary-action"` | MUST exist on index pages; OPTIONAL on detail pages |
+| Breadcrumbs via `slot="breadcrumbs"` | MUST exist on all pages except top-level index pages |
+| Page body wrapped in `<s-stack gap="400">` | All card groups MUST use `s-stack` — never raw divs |
+
+### Anti-Patterns — Structural
+
+```
+❌ <div className="page-wrapper">         → NEVER wrap pages in custom containers
+❌ <s-page><s-page>                       → NEVER nest pages
+❌ <s-page> without <span slot="title">   → ALWAYS provide a page title
+❌ Bare <s-card> without parent s-stack    → ALWAYS wrap cards in s-stack
+❌ Custom CSS for page-level spacing       → NEVER override Polaris spacing at page level
+```
+
+---
+
+## Index / List Pages
+
+Use this pattern for ANY page that displays a collection of resources. This includes products, orders, customers, collections, or any app-specific entity list.
+
+### Data Loading — Server-Side Only
+
+```jsx
+// app/routes/app.products._index.jsx
+import { authenticate } from "../shopify.server";
+
+const PAGE_SIZE = 20;
+
+export async function loader({ request }) {
+  const { admin } = await authenticate.admin(request);
+  const url = new URL(request.url);
+  const cursor = url.searchParams.get("cursor") || null;
+  const direction = url.searchParams.get("direction") || "forward";
+  const search = url.searchParams.get("q") || "";
+  const status = url.searchParams.get("status") || "";
+
+  const queryFilter = [
+    search ? `title:*${search}*` : "",
+    status ? `status:${status}` : "",
+  ].filter(Boolean).join(" AND ");
+
+  const response = await admin.graphql(`
+    query GetProducts($first: Int, $after: String, $last: Int, $before: String, $query: String) {
+      products(
+        first: ${direction === "forward" ? "$first" : "null"},
+        after: ${direction === "forward" ? "$after" : "null"},
+        last: ${direction === "backward" ? "$last" : "null"},
+        before: ${direction === "backward" ? "$before" : "null"},
+        query: $query
+      ) {
+        edges {
+          node {
+            id
+            title
+            status
+            totalInventory
+            featuredImage { url altText }
+            variants(first: 1) {
+              edges { node { price } }
+            }
+          }
+          cursor
+        }
+        pageInfo {
+          hasNextPage
+          hasPreviousPage
+          startCursor
+          endCursor
+        }
+      }
+    }
+  `, {
+    variables: {
+      first: direction === "forward" ? PAGE_SIZE : null,
+      after: direction === "forward" ? cursor : null,
+      last: direction === "backward" ? PAGE_SIZE : null,
+      before: direction === "backward" ? cursor : null,
+      query: queryFilter || null,
+    },
+  });
+
+  const data = await response.json();
+  const { edges, pageInfo } = data.data.products;
+
+  return {
+    products: edges.map(({ node, cursor }) => ({
+      ...node,
+      cursor,
+      price: node.variants.edges[0]?.node.price || "0.00",
+    })),
+    pageInfo,
+    search,
+    status,
+  };
+}
+```
+
+### Template — Index Page
+
+```jsx
+import { useNavigate, useSearchParams } from "react-router";
+
+export default function ProductsIndex({ loaderData }) {
+  const { products, pageInfo, search, status } = loaderData;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+
+  const handleSearch = (value) => {
+    const params = new URLSearchParams(searchParams);
+    if (value) {
+      params.set("q", value);
+    } else {
+      params.delete("q");
+    }
+    params.delete("cursor");
+    params.delete("direction");
+    setSearchParams(params);
+  };
+
+  const handleStatusFilter = (value) => {
+    const params = new URLSearchParams(searchParams);
+    if (value) {
+      params.set("status", value);
+    } else {
+      params.delete("status");
+    }
+    params.delete("cursor");
+    params.delete("direction");
+    setSearchParams(params);
+  };
+
+  const handlePagination = (direction) => {
+    const cursor = direction === "forward"
+      ? pageInfo.endCursor
+      : pageInfo.startCursor;
+    const params = new URLSearchParams(searchParams);
+    params.set("cursor", cursor);
+    params.set("direction", direction);
+    setSearchParams(params);
+  };
+
+  return (
+    <s-page>
+      <span slot="title">Products</span>
+      <s-button
+        slot="primary-action"
+        variant="primary"
+        onClick={() => navigate("/products/new")}
+      >
+        Add product
+      </s-button>
+
+      <s-card>
+        {/* Search + filter bar — MUST be in header-actions slot */}
+        <s-stack direction="inline" gap="200" slot="header-actions">
+          <s-text-field
+            label="Search"
+            placeholder="Search products"
+            value={search}
+            onInput={(e) => handleSearch(e.target.value)}
+          />
+          <s-select
+            label="Status"
+            value={status}
+            onChange={(e) => handleStatusFilter(e.target.value)}
+          >
+            <option value="">All</option>
+            <option value="ACTIVE">Active</option>
+            <option value="DRAFT">Draft</option>
+          </s-select>
+        </s-stack>
+
+        {/* Resource list — or empty state when no results */}
+        {products.length === 0 ? (
+          <s-empty-state>
+            <span slot="heading">No products found</span>
+            <span slot="description">
+              Try adjusting your search or filter to find what you're looking for.
+            </span>
+            <s-button
+              slot="action"
+              onClick={() => {
+                setSearchParams(new URLSearchParams());
+              }}
+            >
+              Clear filters
+            </s-button>
+          </s-empty-state>
+        ) : (
+          <>
+            <s-resource-list>
+              {products.map((product) => (
+                <s-resource-item
+                  key={product.id}
+                  id={product.id}
+                  url={`/products/${product.id.split("/").pop()}`}
+                >
+                  {product.featuredImage && (
+                    <s-thumbnail
+                      slot="media"
+                      source={product.featuredImage.url}
+                      alt={product.featuredImage.altText || product.title}
+                    />
+                  )}
+                  <span slot="name">{product.title}</span>
+                  <span slot="description">
+                    ${product.price} · {product.totalInventory} in stock
+                  </span>
+                  <s-badge
+                    slot="badge"
+                    tone={product.status === "ACTIVE" ? "success" : "info"}
+                  >
+                    {product.status}
+                  </s-badge>
+                </s-resource-item>
+              ))}
+            </s-resource-list>
+
+            {/* Pagination — cursor-based ONLY, never offset-based */}
+            <s-pagination
+              has-previous={pageInfo.hasPreviousPage}
+              has-next={pageInfo.hasNextPage}
+              onPrevious={() => handlePagination("backward")}
+              onNext={() => handlePagination("forward")}
+            />
+          </>
+        )}
+      </s-card>
+    </s-page>
+  );
+}
+```
+
+### Index Page Rules
+
+| Rule | Rationale |
+|---|---|
+| All data loading happens in `loader` — NEVER in `useEffect` | React Router v7 SSR model; prevents waterfalls and layout shift |
+| Loader returns plain objects — NEVER wrapped in `json()` | `json()` is deprecated in React Router v7 |
+| Component receives data via `{ loaderData }` prop — NEVER `useLoaderData()` | React Router v7 route module convention |
+| Pagination MUST be cursor-based | Shopify GraphQL API does not support offset; cursor is the only stable pagination method |
+| Empty state MUST use `<s-empty-state>` inside the card | NEVER show a blank card body |
+| Filters MUST update URL search params | Enables back/forward navigation, shareable URLs, and loader re-execution |
+| Search/filter changes MUST reset pagination cursor | Stale cursors on filtered datasets cause empty or incorrect pages |
+| Resource items MUST include `url` prop | Every resource MUST be navigable |
+
+### Anti-Patterns — Index Pages
+
+```
+❌ useEffect + useState for data fetching          → All data MUST come from loader
+❌ useLoaderData() hook                            → Use { loaderData } from component props
+❌ import from "@remix-run/react"                  → Import from "react-router"
+❌ return json({ data }) in loader                 → Return plain object { data }
+❌ Client-side pagination with full dataset         → ALWAYS paginate server-side via cursor
+❌ Hiding empty results with conditional rendering  → ALWAYS show <s-empty-state>
+❌ Inline onClick handlers that call fetch()        → Use React Router form actions or navigate
+❌ Hard-coded resource IDs in templates             → ALWAYS map from loader data
+```
+
+---
+
+## Detail / Edit Pages
+
+Use this pattern for any page that creates or edits a single resource. This includes product detail, order detail, customer profile, or any app-specific entity form.
+
+### Data Loading + Mutation — Server-Side
+
+```jsx
+// app/routes/app.products.$id.jsx
+import { redirect } from "react-router";
+import { authenticate } from "../shopify.server";
+
+export async function loader({ request, params }) {
+  const { admin } = await authenticate.admin(request);
+  const { id } = params;
+
+  const response = await admin.graphql(`
+    query GetProduct($id: ID!) {
+      product(id: "gid://shopify/Product/${id}") {
+        id
+        title
+        descriptionHtml
+        status
+        productType
+        vendor
+        tags
+        variants(first: 10) {
+          edges {
+            node {
+              id
+              price
+              compareAtPrice
+            }
+          }
+        }
+      }
+    }
+  `, { variables: { id: `gid://shopify/Product/${id}` } });
+
+  const data = await response.json();
+
+  if (!data.data.product) {
+    throw new Response("Product not found", { status: 404 });
+  }
+
+  return { product: data.data.product };
+}
+
+export async function action({ request, params }) {
+  const { admin } = await authenticate.admin(request);
+  const formData = await request.formData();
+  const intent = formData.get("intent");
+
+  if (intent === "save") {
+    const title = formData.get("title");
+    const description = formData.get("description");
+    const status = formData.get("status");
+
+    // Server-side validation — NEVER rely on client-side only
+    const errors = {};
+    if (!title || title.trim().length === 0) {
+      errors.title = "Title is required";
+    }
+    if (title && title.length > 255) {
+      errors.title = "Title must be 255 characters or fewer";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      return Response.json({ errors, success: false }, { status: 422 });
+    }
+
+    await admin.graphql(`
+      mutation UpdateProduct($input: ProductInput!) {
+        productUpdate(input: $input) {
+          product { id }
+          userErrors { field message }
+        }
+      }
+    `, {
+      variables: {
+        input: {
+          id: `gid://shopify/Product/${params.id}`,
+          title,
+          descriptionHtml: description,
+          status,
+        },
+      },
+    });
+
+    return { success: true, errors: {} };
+  }
+
+  if (intent === "delete") {
+    await admin.graphql(`
+      mutation DeleteProduct($id: ID!) {
+        productDelete(input: { id: $id }) {
+          deletedProductId
+          userErrors { field message }
+        }
+      }
+    `, {
+      variables: { id: `gid://shopify/Product/${params.id}` },
+    });
+
+    return redirect("/products");
+  }
+
+  return Response.json(
+    { errors: { form: "Unknown action" }, success: false },
+    { status: 400 }
+  );
+}
+```
+
+### Template — Detail / Edit Page
+
+```jsx
+import { useState, useEffect, useRef, useCallback } from "react";
+import { useSubmit, useNavigation } from "react-router";
+
+export default function ProductDetail({ loaderData, actionData }) {
+  const { product } = loaderData;
+  const submit = useSubmit();
+  const navigation = useNavigation();
+  const isSaving = navigation.state === "submitting";
+
+  // Form state — initialized from server data
+  const [title, setTitle] = useState(product.title);
+  const [description, setDescription] = useState(product.descriptionHtml || "");
+  const [status, setStatus] = useState(product.status);
+
+  // Dirty tracking — compare current state against server snapshot
+  const isDirty =
+    title !== product.title ||
+    description !== (product.descriptionHtml || "") ||
+    status !== product.status;
+
+  // Reset form state when server data changes (after successful save)
+  useEffect(() => {
+    if (actionData?.success) {
+      setTitle(product.title);
+      setDescription(product.descriptionHtml || "");
+      setStatus(product.status);
+    }
+  }, [actionData, product]);
+
+  const handleSave = useCallback(() => {
+    const formData = new FormData();
+    formData.set("intent", "save");
+    formData.set("title", title);
+    formData.set("description", description);
+    formData.set("status", status);
+    submit(formData, { method: "post" });
+  }, [title, description, status, submit]);
+
+  const handleDiscard = useCallback(() => {
+    setTitle(product.title);
+    setDescription(product.descriptionHtml || "");
+    setStatus(product.status);
+  }, [product]);
+
+  const errors = actionData?.errors || {};
+
+  // Modal state for destructive actions
+  const [isDeleteModalOpen, setDeleteModalOpen] = useState(false);
+  const modalRef = useRef(null);
+
+  const handleDelete = useCallback(() => {
+    const formData = new FormData();
+    formData.set("intent", "delete");
+    submit(formData, { method: "post" });
+    modalRef.current?.hideOverlay();
+  }, [submit]);
+
+  return (
+    <s-page>
+      <span slot="title">Edit Product</span>
+      <s-breadcrumbs slot="breadcrumbs">
+        <s-link href="/products">Products</s-link>
+      </s-breadcrumbs>
+
+      {/* Contextual save bar — MUST appear when form is dirty */}
+      <s-contextual-save-bar slot="save-bar" visible={isDirty}>
+        <s-button
+          slot="save-action"
+          variant="primary"
+          onClick={handleSave}
+          loading={isSaving}
+        >
+          Save
+        </s-button>
+        <s-button slot="discard-action" onClick={handleDiscard}>
+          Discard
+        </s-button>
+      </s-contextual-save-bar>
+
+      {/* Page-level error banner — above all cards */}
+      {actionData?.errors && Object.keys(actionData.errors).length > 0 && (
+        <s-banner tone="critical">
+          <span slot="title">Unable to save product</span>
+          Please fix the errors below and try again.
+        </s-banner>
+      )}
+
+      {/* Two-column layout: main content (2fr) + sidebar (1fr) */}
+      <s-grid columns="2fr 1fr" gap="400">
+        {/* Main column */}
+        <s-stack gap="400">
+          <s-card>
+            <span slot="title">Product details</span>
+            <s-stack gap="300">
+              <s-text-field
+                label="Title"
+                value={title}
+                onInput={(e) => setTitle(e.target.value)}
+                error={errors.title}
+              />
+              <s-text-field
+                label="Description"
+                multiline={4}
+                value={description}
+                onInput={(e) => setDescription(e.target.value)}
+                error={errors.description}
+              />
+            </s-stack>
+          </s-card>
+
+          <s-card>
+            <span slot="title">Pricing</span>
+            <s-stack direction="inline" gap="300">
+              <s-text-field label="Price" type="number" prefix="$" />
+              <s-text-field label="Compare at price" type="number" prefix="$" />
+            </s-stack>
+          </s-card>
+        </s-stack>
+
+        {/* Sidebar column */}
+        <s-stack gap="400">
+          <s-card>
+            <span slot="title">Status</span>
+            <s-select
+              label="Product status"
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+            >
+              <option value="ACTIVE">Active</option>
+              <option value="DRAFT">Draft</option>
+            </s-select>
+          </s-card>
+
+          <s-card>
+            <span slot="title">Organization</span>
+            <s-stack gap="300">
+              <s-text-field label="Product type" />
+              <s-text-field label="Vendor" />
+              <s-text-field label="Tags" />
+            </s-stack>
+          </s-card>
+
+          {/* Danger zone — ALWAYS in sidebar, ALWAYS last card */}
+          <s-card>
+            <span slot="title">Danger zone</span>
+            <s-banner tone="critical">
+              Deleting this product is permanent and cannot be undone.
+            </s-banner>
+            <s-stack direction="inline" justify="end" slot="footer">
+              <s-button
+                tone="critical"
+                variant="primary"
+                onClick={() => setDeleteModalOpen(true)}
+              >
+                Delete product
+              </s-button>
+            </s-stack>
+          </s-card>
+        </s-stack>
+      </s-grid>
+
+      {/* Destructive confirmation modal */}
+      {isDeleteModalOpen && (
+        <s-modal ref={modalRef} open>
+          <span slot="title">Delete product?</span>
+          <s-text>
+            This will permanently delete <strong>{product.title}</strong>.
+            This action cannot be undone.
+          </s-text>
+          <s-button
+            slot="primary-action"
+            variant="primary"
+            tone="critical"
+            onClick={handleDelete}
+          >
+            Delete
+          </s-button>
+          <s-button
+            slot="secondary-action"
+            onClick={() => {
+              modalRef.current?.hideOverlay();
+              setDeleteModalOpen(false);
+            }}
+          >
+            Cancel
+          </s-button>
+        </s-modal>
+      )}
+
+      {/* Success toast */}
+      {actionData?.success && (
+        <s-toast content="Product saved" />
+      )}
+    </s-page>
+  );
+}
+```
+
+### Detail Page Rules
+
+| Rule | Rationale |
+|---|---|
+| Mutations MUST go through React Router `action` — NEVER direct `fetch()` | Maintains React Router data flow; enables automatic revalidation after mutation |
+| Loader and action return plain objects — NEVER wrapped in `json()` | `json()` is deprecated; use `Response.json()` only for custom status codes |
+| Component receives `{ loaderData, actionData }` as props — NEVER hooks | React Router v7 route module convention |
+| Validation MUST run server-side in `action` | Client-side validation is a UX convenience only — never a security boundary |
+| `<s-contextual-save-bar>` MUST appear on every edit page | Users MUST always see unsaved changes; prevents accidental data loss |
+| Dirty tracking MUST compare against last-known server state | Prevents false positives when loader data revalidates |
+| Two-column layout MUST use `<s-grid columns="2fr 1fr">` | Main content left, metadata right — matches Shopify Admin convention |
+| Danger zone card MUST be the last card in the sidebar | Prevents accidental destructive actions; follows spatial convention |
+| Destructive actions MUST use `<s-modal>` confirmation | NEVER delete directly on button click |
+| Error banner MUST render above all cards, inside `<s-page>` | Users MUST see errors without scrolling |
+
+### Anti-Patterns — Detail Pages
+
+```
+❌ useLoaderData() or useActionData() hooks            → Use { loaderData, actionData } from component props
+❌ import from "@remix-run/*"                          → Import from "react-router"
+❌ return json({ data }) from action                   → Return plain object or Response.json() for errors
+❌ form.submit() or fetch() in onClick handlers        → Use React Router submit() with FormData
+❌ Client-only validation without server validation     → Server validation is the authority
+❌ Disabling the save button instead of save bar        → The save bar IS the unsaved state indicator
+❌ Modals for informational content                     → Modals are ONLY for destructive confirmations
+❌ Danger zone at the top or in main column             → ALWAYS last card in sidebar
+❌ Multiple banners on the same page                    → Maximum ONE banner per page
+```
+
+---
+
+## Settings Page
+
+Settings pages configure app-level behavior. They follow the same form patterns as detail pages but without resource-specific GraphQL mutations.
+
+### Template — Settings Page
+
+```jsx
+// app/routes/app.settings.jsx
+import { useState, useEffect, useCallback } from "react";
+import { useSubmit, useNavigation } from "react-router";
+import { authenticate } from "../shopify.server";
+import { getAppSettings, saveAppSettings } from "../models/settings.server";
+
+export async function loader({ request }) {
+  await authenticate.admin(request);
+  const settings = await getAppSettings();
+  return { settings };
+}
+
+export async function action({ request }) {
+  await authenticate.admin(request);
+  const formData = await request.formData();
+  const intent = formData.get("intent");
+
+  if (intent === "save") {
+    const appName = formData.get("appName");
+    const notificationsEnabled = formData.get("notificationsEnabled") === "true";
+
+    const errors = {};
+    if (!appName || appName.trim().length === 0) {
+      errors.appName = "App name is required";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      return Response.json({ errors, success: false }, { status: 422 });
+    }
+
+    await saveAppSettings({ appName, notificationsEnabled });
+    return { success: true, errors: {} };
+  }
+
+  if (intent === "delete-data") {
+    // Implement irreversible data deletion
+    return { success: true, errors: {} };
+  }
+
+  return Response.json(
+    { errors: { form: "Unknown action" }, success: false },
+    { status: 400 }
+  );
+}
+
+export default function SettingsPage({ loaderData, actionData }) {
+  const { settings } = loaderData;
+  const submit = useSubmit();
+  const navigation = useNavigation();
+  const isSaving = navigation.state === "submitting";
+
+  const [appName, setAppName] = useState(settings.appName);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(
+    settings.notificationsEnabled
+  );
+
+  const isDirty =
+    appName !== settings.appName ||
+    notificationsEnabled !== settings.notificationsEnabled;
+
+  useEffect(() => {
+    if (actionData?.success) {
+      setAppName(settings.appName);
+      setNotificationsEnabled(settings.notificationsEnabled);
+    }
+  }, [actionData, settings]);
+
+  const handleSave = useCallback(() => {
+    const formData = new FormData();
+    formData.set("intent", "save");
+    formData.set("appName", appName);
+    formData.set("notificationsEnabled", String(notificationsEnabled));
+    submit(formData, { method: "post" });
+  }, [appName, notificationsEnabled, submit]);
+
+  const handleDiscard = useCallback(() => {
+    setAppName(settings.appName);
+    setNotificationsEnabled(settings.notificationsEnabled);
+  }, [settings]);
+
+  const errors = actionData?.errors || {};
+
+  return (
+    <s-page>
+      <span slot="title">Settings</span>
+
+      {/* Contextual save bar — same rules as detail pages */}
+      <s-contextual-save-bar slot="save-bar" visible={isDirty}>
+        <s-button
+          slot="save-action"
+          variant="primary"
+          onClick={handleSave}
+          loading={isSaving}
+        >
+          Save
+        </s-button>
+        <s-button slot="discard-action" onClick={handleDiscard}>
+          Discard
+        </s-button>
+      </s-contextual-save-bar>
+
+      {actionData?.errors && Object.keys(actionData.errors).length > 0 && (
+        <s-banner tone="critical">
+          <span slot="title">Unable to save settings</span>
+          Please fix the errors below and try again.
+        </s-banner>
+      )}
+
+      <s-stack gap="400">
+        <s-card>
+          <span slot="title">General</span>
+          <s-stack gap="300">
+            <s-text-field
+              label="App name"
+              value={appName}
+              onInput={(e) => setAppName(e.target.value)}
+              error={errors.appName}
+            />
+            <s-checkbox
+              checked={notificationsEnabled}
+              onChange={(e) =>
+                setNotificationsEnabled(e.target.checked)
+              }
+            >
+              Enable email notifications
+            </s-checkbox>
+          </s-stack>
+        </s-card>
+
+        {/* Danger zone — ALWAYS the last card */}
+        <s-card>
+          <span slot="title">Danger zone</span>
+          <s-banner tone="critical">
+            Deleting your data is permanent and cannot be undone.
+          </s-banner>
+          <s-stack direction="inline" justify="end" slot="footer">
+            <s-button tone="critical" variant="primary">
+              Delete all data
+            </s-button>
+          </s-stack>
+        </s-card>
+      </s-stack>
+
+      {actionData?.success && (
+        <s-toast content="Settings saved" />
+      )}
+    </s-page>
+  );
+}
+```
+
+### Settings Page Rules
+
+| Rule | Rationale |
+|---|---|
+| Settings pages MUST use `<s-contextual-save-bar>` | Same unsaved-state rules as detail pages |
+| Danger zone MUST be the last card on the page | Spatial convention — destructive actions at the bottom |
+| Destructive settings actions MUST use `<s-modal>` confirmation | Same confirmation rules as detail pages |
+| Settings MUST persist server-side via React Router action | NEVER store settings in localStorage or client state |
+
+---
+
+## Loading States
+
+Every page MUST show a loading state while data is being fetched. A blank page is NEVER acceptable.
+
+### Decision: Which Loading Pattern
+
+```
+Is the entire page loading for the first time?
+  → YES → Full page skeleton
+Is a mutation in progress (save, delete)?
+  → YES → Button loading state + contextual save bar loading
+Is an inline operation happening (e.g., toggling a switch)?
+  → YES → Inline spinner adjacent to the element
+```
+
+### Full Page Skeleton
+
+```jsx
+// Used in deferred data scenarios or Suspense boundaries.
+// In React Router v7 framework mode, loaders block rendering by default.
+// Use this pattern when using clientLoader with server data streaming.
+
+function ProductsLoadingSkeleton() {
+  return (
+    <s-page>
+      <span slot="title">Products</span>
+      <s-stack gap="400">
+        <s-card>
+          <s-skeleton-display-text />
+          <s-skeleton-body-text lines={3} />
+        </s-card>
+        <s-card>
+          <s-skeleton-body-text lines={5} />
+        </s-card>
+      </s-stack>
+    </s-page>
+  );
+}
+```
+
+### Button Loading State
+
+```jsx
+// Button loading state — the button text MUST NOT change
+// The loading prop handles the visual indicator
+<s-button variant="primary" loading={isSaving}>
+  Save
+</s-button>
+```
+
+### Inline Spinner
+
+```jsx
+// Inline spinner — for non-blocking asynchronous operations
+<s-stack direction="inline" gap="200" align="center">
+  <s-spinner size="small" />
+  <s-text>Saving product...</s-text>
+</s-stack>
+```
+
+### Loading State Rules
+
+| Rule | Rationale |
+|---|---|
+| NEVER render a blank page | Users MUST always see structure, even before data arrives |
+| Skeleton MUST mirror the final layout | Skeletons that don't match the final layout cause layout shift |
+| Button loading MUST use the `loading` prop | NEVER swap button text between "Save" and "Saving..." manually |
+| Inline spinners MUST include descriptive text | A spinner alone does not communicate what is happening |
+| NEVER show a full-page spinner | Full-page spinners block all interaction; use skeleton instead |
+
+---
+
+## Error States
+
+Every error scenario MUST have a defined visual treatment. Silent failures are production defects.
+
+### Decision: Which Error Pattern
+
+```
+Is the error related to a specific form field?
+  → YES → Field-level error via error prop
+Is the error related to a form submission that failed?
+  → YES → Page-level banner (tone="critical") above cards
+Is the page empty because of filters/search?
+  → YES → Empty state with clear filter action
+Is the page empty because no resources exist?
+  → YES → Empty state with create action
+Did a network request fail entirely (500, timeout)?
+  → YES → Page-level banner with retry action
+```
+
+### Field-Level Errors
+
+```jsx
+// Error prop on individual fields — set from server-side validation via actionData
+<s-text-field
+  label="Price"
+  type="number"
+  value={price}
+  error={actionData?.errors?.price}
+/>
+```
+
+### Page-Level Error Banner
+
+```jsx
+// MUST render inside <s-page>, above all cards
+// Maximum ONE banner per page — if multiple errors, aggregate into one banner
+{actionData?.errors && Object.keys(actionData.errors).length > 0 && (
+  <s-banner tone="critical">
+    <span slot="title">Unable to save product</span>
+    Please fix the following errors and try again.
+  </s-banner>
+)}
+```
+
+### Empty State — No Results
+
+```jsx
+<s-card>
+  <s-empty-state>
+    <span slot="heading">No products found</span>
+    <span slot="description">
+      Try adjusting your search or filter to find what you're looking for.
+    </span>
+    <s-button slot="action" onClick={clearFilters}>
+      Clear filters
+    </s-button>
+  </s-empty-state>
+</s-card>
+```
+
+### Empty State — No Resources Exist
+
+```jsx
+import { useNavigate } from "react-router";
+
+// When the collection is genuinely empty (not due to filters)
+<s-card>
+  <s-empty-state>
+    <span slot="heading">No products yet</span>
+    <span slot="description">
+      Add your first product to get started.
+    </span>
+    <s-button slot="action" variant="primary" onClick={() => navigate("/products/new")}>
+      Add product
+    </s-button>
+  </s-empty-state>
+</s-card>
+```
+
+### Error Boundary — Route-Level
+
+```jsx
+// Every route MUST export an ErrorBoundary
+import { isRouteErrorResponse } from "react-router";
+
+export function ErrorBoundary({ error }) {
+  if (isRouteErrorResponse(error)) {
+    return (
+      <s-page>
+        <span slot="title">Error</span>
+        <s-card>
+          <s-banner tone="critical">
+            <span slot="title">
+              {error.status === 404 ? "Not found" : "Something went wrong"}
+            </span>
+            {error.status === 404
+              ? "The resource you're looking for doesn't exist."
+              : "Please try again or contact support if the problem persists."}
+          </s-banner>
+        </s-card>
+      </s-page>
+    );
+  }
+
+  return (
+    <s-page>
+      <span slot="title">Error</span>
+      <s-card>
+        <s-banner tone="critical">
+          <span slot="title">Unexpected error</span>
+          Something went wrong. Please try again.
+        </s-banner>
+      </s-card>
+    </s-page>
+  );
+}
+```
+
+### Error State Rules
+
+| Rule | Rationale |
+|---|---|
+| Maximum ONE `<s-banner>` per page | Multiple banners overwhelm users and violate Polaris convention |
+| Field errors MUST come from server-side `action` response via `actionData` | Client-side validation is supplementary only |
+| Empty states MUST always include an action button | Users MUST have a clear next step |
+| Network errors MUST include a retry mechanism | Users MUST be able to recover without a full page reload |
+| Error banners MUST render above all cards | Users MUST see the error without scrolling |
+| Every route MUST export an `ErrorBoundary` | Unhandled errors MUST show a Polaris-styled error page |
+
+---
+
+## Confirmation Patterns
+
+### When to Use Modals vs Inline Confirmation
+
+```
+Is the action destructive and irreversible (delete, reset)?
+  → YES → <s-modal> with explicit confirmation
+Is the action reversible or low-risk (archive, unpublish)?
+  → YES → Inline confirmation with undo toast
+Is this informational content (help text, details)?
+  → YES → NEVER use a modal. Use <s-banner>, inline text, or a separate page.
+```
+
+### Destructive Confirmation Modal
+
+```jsx
+import { useState, useRef, useCallback } from "react";
+import { useSubmit } from "react-router";
+
+const [isModalOpen, setModalOpen] = useState(false);
+const modalRef = useRef(null);
+const submit = useSubmit();
+
+const handleDeleteClick = () => setModalOpen(true);
+
+const handleConfirm = useCallback(() => {
+  const formData = new FormData();
+  formData.set("intent", "delete");
+  submit(formData, { method: "post" });
+  modalRef.current?.hideOverlay();
+  setModalOpen(false);
+}, [submit]);
+
+// Template
+<s-button tone="critical" onClick={handleDeleteClick}>
+  Delete product
+</s-button>
+
+{isModalOpen && (
+  <s-modal ref={modalRef} open>
+    <span slot="title">Delete product?</span>
+    <s-text>
+      This will permanently delete <strong>{productTitle}</strong>.
+      This action cannot be undone.
+    </s-text>
+    <s-button
+      slot="primary-action"
+      variant="primary"
+      tone="critical"
+      onClick={handleConfirm}
+    >
+      Delete
+    </s-button>
+    <s-button
+      slot="secondary-action"
+      onClick={() => {
+        modalRef.current?.hideOverlay();
+        setModalOpen(false);
+      }}
+    >
+      Cancel
+    </s-button>
+  </s-modal>
+)}
+```
+
+### Confirmation Pattern Rules
+
+| Rule | Rationale |
+|---|---|
+| Modal primary action MUST have `tone="critical"` for destructive actions | Visual distinction prevents accidental confirmation |
+| Modal MUST describe exactly what will be deleted | "Are you sure?" is NEVER acceptable copy |
+| Modal copy MUST include "cannot be undone" for irreversible actions | Legal and UX requirement |
+| Modals MUST have both primary and secondary action slots filled | Users MUST always have a cancel path |
+| NEVER use modals for informational content | Modals are interruptions — use only when interruption is warranted |
+| Destructive actions MUST submit via React Router `useSubmit` | NEVER use direct `fetch()` for mutations |
+
+---
+
+## Toast Notifications
+
+Toasts are for ephemeral, non-critical confirmations. They auto-dismiss and MUST NOT contain critical information.
+
+### Usage
+
+```jsx
+// Success toast — triggered by actionData prop
+{actionData?.success && (
+  <s-toast content="Product saved" />
+)}
+
+// Error toast — for transient errors only (e.g., network blip)
+// For persistent errors, use <s-banner> instead
+{transientError && (
+  <s-toast
+    content="Failed to save. Please try again."
+    tone="critical"
+    onDismiss={() => setTransientError(false)}
+  />
+)}
+```
+
+### Toast vs Banner Decision
+
+| Scenario | Component | Rationale |
+|---|---|---|
+| Save succeeded | `<s-toast>` | Ephemeral confirmation — user doesn't need to act |
+| Copy to clipboard succeeded | `<s-toast>` | Ephemeral confirmation |
+| Form validation failed | `<s-banner tone="critical">` | Persistent — user MUST fix errors |
+| Network request failed | `<s-banner tone="critical">` | Persistent — user MUST retry or contact support |
+| Feature deprecation warning | `<s-banner tone="warning">` | Persistent — user needs to plan migration |
+| Informational tip | `<s-banner tone="info">` | Persistent — user may need to reference |
+
+### Toast Rules
+
+| Rule | Rationale |
+|---|---|
+| NEVER use toast for errors that require user action | Toasts auto-dismiss — critical errors will be lost |
+| NEVER show toast and banner for the same event | Redundant feedback confuses users |
+| Toast content MUST be 50 characters or fewer | Toasts are glanceable — not readable |
+| Toasts MUST NOT contain links or actions | Toasts are not interactive surfaces |
+
+---
+
+## Navigation Pattern
+
+Navigation is handled by the embedded app bridge. The `<s-navigation>` component maps to Shopify Admin's sidebar.
+
+```jsx
+// app/routes/app.jsx — layout route
+import { Outlet, useLocation } from "react-router";
+
+export default function AppLayout() {
+  const { pathname } = useLocation();
+
+  return (
+    <>
+      <s-navigation>
+        <s-navigation-section>
+          <span slot="title">Main menu</span>
+          <s-navigation-item
+            url="/app/dashboard"
+            selected={pathname === "/app" || pathname === "/app/dashboard"}
+          >
+            Dashboard
+          </s-navigation-item>
+          <s-navigation-item
+            url="/app/products"
+            selected={pathname.startsWith("/app/products")}
+          >
+            Products
+          </s-navigation-item>
+          <s-navigation-item
+            url="/app/orders"
+            selected={pathname.startsWith("/app/orders")}
+          >
+            Orders
+          </s-navigation-item>
+          <s-navigation-item
+            url="/app/settings"
+            selected={pathname === "/app/settings"}
+          >
+            Settings
+          </s-navigation-item>
+        </s-navigation-section>
+      </s-navigation>
+
+      <Outlet />
+    </>
+  );
+}
+```
+
+### Navigation Rules
+
+| Rule | Rationale |
+|---|---|
+| Navigation MUST be defined in the layout route, not individual pages | Single source of truth for nav state |
+| `selected` prop MUST use `pathname.startsWith()` for parent routes | Child routes MUST keep parent nav items highlighted |
+| Navigation items MUST use relative React Router URLs | Absolute URLs break embedded app routing |
+| NEVER conditionally render navigation items based on client state | Navigation MUST be deterministic from URL |
+| Maximum 6 top-level navigation items | More than 6 causes cognitive overload in embedded apps |
+| Layout route MUST use `Outlet` from `"react-router"` | NEVER from `@remix-run/react` |
+
+---
+
+## Tabs Pattern
+
+Tabs segment content within a single page. Tabs MUST NOT trigger navigation — they filter content in place.
+
+```jsx
+import { useSearchParams } from "react-router";
+
+export default function ProductsPage({ loaderData }) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedTab = searchParams.get("tab") || "all";
+
+  const tabs = [
+    { id: "all", label: "All" },
+    { id: "active", label: "Active" },
+    { id: "draft", label: "Draft" },
+    { id: "archived", label: "Archived" },
+  ];
+
+  const handleTabChange = (tabId) => {
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", tabId);
+    params.delete("cursor");  // Reset pagination on tab change
+    setSearchParams(params);
+  };
+
+  return (
+    <s-page>
+      <span slot="title">Products</span>
+
+      <s-tabs>
+        {tabs.map((tab) => (
+          <s-tab
+            key={tab.id}
+            selected={selectedTab === tab.id}
+            onClick={() => handleTabChange(tab.id)}
+          >
+            {tab.label}
+          </s-tab>
+        ))}
+      </s-tabs>
+
+      {/* Content rendered based on tab — data filtered in loader via search params */}
+      <s-card>
+        {/* Resource list filtered by loader based on tab search param */}
+      </s-card>
+    </s-page>
+  );
+}
+```
+
+### Tab Rules
+
+| Rule | Rationale |
+|---|---|
+| Tab selection MUST be URL-driven via search params | Enables deep linking, back/forward, and loader-based filtering |
+| Tab changes MUST reset pagination | Stale cursors on different tab datasets produce incorrect results |
+| Tab content MUST be loaded from the loader, not client-side filtered | Server-side filtering is the single source of truth |
+| NEVER use tabs for navigation between different resource types | Tabs filter a single resource; use navigation for different resources |
+| Maximum 5 tabs per page | More than 5 tabs signals the page needs to be split |
+
+---
+
+## Spacing System — Strict Token Usage
+
+Polaris spacing tokens are the ONLY acceptable spacing values. Custom spacing values (margin, padding, gap in pixels/rem/em) are NEVER acceptable.
+
+| Token | Value | Mandatory Use Case |
+|---|---|---|
+| `100` | 4px | Tight inline spacing between icons and text |
+| `200` | 8px | Between related inline elements (buttons in a group, badge and text) |
+| `300` | 12px | Between form fields within a card |
+| `400` | 16px | Between cards in a stack; standard vertical gap |
+| `500` | 20px | Section padding within complex layouts |
+| `600` | 24px | Large section separators |
+| `800` | 32px | Page-level section separation (rarely needed — use `400` by default) |
+
+### Spacing Rules
+
+| Rule | Rationale |
+|---|---|
+| `gap` on `<s-stack>` MUST use a Polaris token (100–800) | Custom spacing breaks visual consistency with Shopify Admin |
+| Default card-to-card spacing is `400` | Matches Shopify Admin convention |
+| Default form-field spacing is `300` | Tighter spacing within cards; fields are related content |
+| NEVER use CSS margin/padding to create spacing between components | Polaris handles spacing via layout components (`s-stack`, `s-grid`) |
+| NEVER use `800` between cards — only between major page sections | `800` is for page-level separation; `400` is standard between cards |
+| Inline button groups MUST use `200` gap | Tighter spacing for related actions |
+
+---
+
+## Component Slot Reference
+
+Every Polaris web component uses slots for content injection. Using wrong slot names produces silent failures — content simply will not render.
+
+### `<s-page>` Slots
+
+| Slot | Required | Content |
+|---|---|---|
+| `title` | YES | `<span>` with page title |
+| `primary-action` | Index pages: YES. Detail pages: NO | `<s-button variant="primary">` |
+| `breadcrumbs` | Non-index pages: YES | `<s-breadcrumbs>` with `<s-link>` children |
+| `save-bar` | Edit pages: YES | `<s-contextual-save-bar>` |
+
+### `<s-card>` Slots
+
+| Slot | Required | Content |
+|---|---|---|
+| `title` | YES | `<span>` with section title |
+| `header-actions` | NO | Filter bar, action buttons for the card header |
+| `footer` | NO | Card footer — action buttons MUST go here, NEVER in card body |
+
+### `<s-modal>` Slots
+
+| Slot | Required | Content |
+|---|---|---|
+| `title` | YES | `<span>` with modal title |
+| `primary-action` | YES | Primary action button |
+| `secondary-action` | YES | Cancel/dismiss button |
+
+### Slot Rules
+
+| Rule | Rationale |
+|---|---|
+| Using an incorrect slot name produces NO error — content silently disappears | Slot names MUST be exact; test every slot visually |
+| Action buttons in cards MUST use `slot="footer"` | NEVER place buttons in the card body |
+| Every modal MUST have both `primary-action` and `secondary-action` slots | Users MUST always have a way to dismiss |
+
+---
+
+## Performance Implications
+
+| Pattern | Impact | Mitigation |
+|---|---|---|
+| Client-side data fetching in `useEffect` | Causes waterfall requests, layout shift, flash of empty content | ALWAYS use React Router `loader` — data is available before render |
+| Using `useLoaderData()` hook | Legacy pattern; bypasses React Router v7 prop convention | ALWAYS use `{ loaderData }` from component props |
+| Rendering all tab content and hiding with CSS | Mounts unused component trees; wastes memory | Conditionally render ONLY the active tab's content |
+| Large resource lists without pagination | Blocks main thread; GraphQL timeout on 250+ items | ALWAYS paginate; maximum 50 items per page |
+| Multiple re-renders from uncontrolled inputs | User-visible input lag on slower devices | ALWAYS use controlled inputs with `useState` |
+| Inline function definitions in render | Creates new function references every render | Wrap handlers in `useCallback`; extract to module-level where possible |
+| Unoptimized images in `<s-thumbnail>` | Slow page loads, high bandwidth cost | Use Shopify CDN URLs with size parameters (e.g., `_200x200.jpg`) |
+| Wrapping loader returns in `json()` | Deprecated — adds unnecessary serialization overhead | Return plain objects directly |
+
+---
+
+## Scalability Constraints
+
+| Constraint | Limit | Enforcement |
+|---|---|---|
+| Resources per page | Maximum 50 | Enforced by cursor-based pagination |
+| Cards per page | Maximum 8 | Beyond 8 cards, split into tabbed interface or sub-pages |
+| Form fields per card | Maximum 6 | Beyond 6 fields, split into separate cards by logical group |
+| Navigation items | Maximum 6 | Beyond 6, use grouped navigation sections |
+| Tabs per page | Maximum 5 | Beyond 5, reconsider page architecture |
+| Modals per page | Maximum 1 rendered at a time | NEVER render multiple modals simultaneously |
+| Banners per page | Maximum 1 | Aggregate multiple errors into a single banner |
+| Toasts per page | Maximum 1 at a time | Subsequent toasts MUST queue, not stack |
+
+---
+
+## Failure Scenarios and Recovery
+
+| Failure | User Experience | Required Handling |
+|---|---|---|
+| Loader throws (500 from Shopify API) | React Router error boundary renders | Export `ErrorBoundary` in every route; show `<s-banner tone="critical">` with retry |
+| Action returns validation errors | Form stays open with inline errors | Return `{ errors }` from `action`; render via `actionData` prop |
+| Action throws (network failure during save) | React Router error boundary renders | Export `ErrorBoundary`; preserve form state so user doesn't lose input |
+| GraphQL `userErrors` returned (not HTTP error) | Mutation succeeded but with domain errors | Parse `userErrors` array in `action`; map to field-level errors |
+| Session expired mid-form | Redirect to auth flow | `authenticate.admin()` handles this automatically; ensure it's called in every `loader` and `action` |
+| Rate limited by Shopify API (429) | Transient failure | Implement exponential backoff in server-side API calls; show retry banner to user |
+
+---
+
+## Enforcement Checklist
+
+Every route component MUST pass this checklist before merging:
+
+```
+REACT ROUTER V7 COMPLIANCE
+  ☐ All imports from "react-router" — zero @remix-run/* imports
+  ☐ All files use .jsx extension — zero .tsx files
+  ☐ Zero TypeScript syntax (no type annotations, no "as" casts, no generics)
+  ☐ Component uses { loaderData, actionData } from props
+  ☐ Zero useLoaderData() or useActionData() hooks
+  ☐ Loader returns plain objects — zero json() calls
+  ☐ Action returns plain objects or Response.json() for error status codes
+
+STRUCTURE
+  ☐ Exactly one <s-page> as root element
+  ☐ <span slot="title"> present on the page
+  ☐ Breadcrumbs present on non-index pages
+  ☐ All cards wrapped in <s-stack gap="400">
+
+DATA FLOW
+  ☐ All data loading in loader — zero useEffect fetches
+  ☐ All mutations in action — zero direct fetch() calls
+  ☐ authenticate.admin() called in both loader and action
+
+FORMS
+  ☐ <s-contextual-save-bar> present on all edit/settings pages
+  ☐ Dirty tracking compares against server state
+  ☐ Server-side validation runs in action
+  ☐ Field-level errors rendered via error prop from actionData
+  ☐ Page-level error banner above all cards
+
+STATES
+  ☐ Loading state uses skeleton components (not blank page)
+  ☐ Empty state uses <s-empty-state> with action button
+  ☐ ErrorBoundary exported with Polaris-styled error page
+
+INTERACTIONS
+  ☐ Destructive actions use <s-modal> confirmation
+  ☐ Success feedback uses <s-toast>
+  ☐ Maximum one banner per page
+  ☐ Maximum one modal rendered at a time
+  ☐ Action buttons in card footer slot — never card body
+
+SPACING
+  ☐ All spacing uses Polaris tokens (100–800)
+  ☐ Zero custom CSS margin/padding between components
+
+PAGINATION
+  ☐ Cursor-based pagination — never offset
+  ☐ Filter/tab changes reset pagination cursor
+```

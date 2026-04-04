@@ -1,0 +1,551 @@
+---
+description: Polaris Icons Guide — Strict rules for icon usage, valid icon names, component integration, and accessibility enforcement in Shopify embedded apps using Polaris web components.
+globs: ["app/routes/**/*.jsx", "app/components/**/*.jsx"]
+alwaysApply: false
+---
+
+# Polaris Icons Guide
+
+## Governing Principle
+
+Icons in Shopify embedded apps MUST come exclusively from the Polaris predefined icon set via the `<s-icon>` web component. Custom SVGs, icon fonts, external icon libraries, and inline SVG markup are NEVER acceptable. No exceptions.
+
+**If the icon you need does not exist in the Polaris set, you MUST NOT create a custom icon. Redesign the UI to use available icons or use text labels instead.**
+
+---
+
+## The `<s-icon>` Component
+
+`<s-icon>` is the ONLY component for rendering icons in Polaris web component apps. It renders standardized graphic symbols from the Polaris icon catalog.
+
+### Properties
+
+| Property | Required | Type | Default | Description |
+|---|---|---|---|---|
+| `type` | YES | Icon name string | `""` | The icon to display from the icon library. Set to `""` to hide, `"empty"` to reserve space |
+| `tone` | NO | `"auto"` \| `"neutral"` \| `"info"` \| `"success"` \| `"warning"` \| `"critical"` \| `"caution"` | `"auto"` | Semantic color treatment |
+| `color` | NO | `"base"` \| `"subdued"` | `"base"` | Visual intensity level |
+| `size` | NO | `"small"` \| `"base"` | `"base"` | Physical size of the icon |
+| `interestFor` | NO | String (element ID) | — | ID of tooltip/popover to show on hover/focus |
+
+### Basic Usage
+
+```jsx
+// Standard icon — base size, auto tone
+<s-icon type="home"></s-icon>
+
+// Small icon with subdued color
+<s-icon type="info" size="small" color="subdued"></s-icon>
+
+// Semantic tone — communicates status via color
+<s-icon type="alert-circle" tone="critical"></s-icon>
+<s-icon type="check-circle" tone="success"></s-icon>
+<s-icon type="alert-triangle" tone="warning"></s-icon>
+<s-icon type="info" tone="info"></s-icon>
+
+// Hidden icon (no visual, no space)
+<s-icon type=""></s-icon>
+
+// Reserved space without icon (maintains layout)
+<s-icon type="empty"></s-icon>
+```
+
+---
+
+## Property Rules — Strict Enforcement
+
+### `type` — Icon Name
+
+| Rule | Rationale |
+|---|---|
+| MUST be a valid icon name from the Polaris catalog | Invalid names render nothing with no error — silent failure |
+| Use `""` (empty string) to hide an icon | NEVER use CSS `display: none` on `<s-icon>` |
+| Use `"empty"` to reserve icon space without displaying | Maintains alignment in lists or stacks where some items have icons |
+
+### `tone` — Semantic Color
+
+| Value | Mandatory Use Case |
+|---|---|
+| `auto` | Default — inherits tone from parent context |
+| `neutral` | General information with no specific intent |
+| `info` | Informational tips, help content |
+| `success` | Positive outcomes, completed states, active status |
+| `warning` | Important warnings about potential issues |
+| `critical` | Urgent problems, destructive actions, errors |
+| `caution` | Advisory notices that need attention but are not urgent |
+
+| Rule | Rationale |
+|---|---|
+| Tone MUST match the semantic intent of the content | NEVER use `tone="critical"` for decorative red icons |
+| Destructive action icons MUST use `tone="critical"` | Visual consistency with Shopify Admin |
+| Success indicators MUST use `tone="success"` | Color-coding MUST be consistent across the app |
+| NEVER use tone purely for decoration | Tones communicate meaning to assistive technologies |
+
+### `color` — Visual Intensity
+
+| Value | Mandatory Use Case |
+|---|---|
+| `base` | Primary icons — body content, standard UI elements, action indicators |
+| `subdued` | Secondary icons — supporting labels, de-emphasized metadata, less critical elements |
+
+| Rule | Rationale |
+|---|---|
+| Default to `"base"` unless the icon is deliberately secondary | `subdued` icons have lower contrast — NEVER use for primary actions |
+| Use `"subdued"` for metadata and supplementary indicators | Establishes visual hierarchy |
+
+### `size` — Dimensions
+
+| Value | Use Case |
+|---|---|
+| `base` | Default — standalone icons, standard button icons, card header icons |
+| `small` | Inline with text, compact UI, badge icons, tight layouts |
+
+| Rule | Rationale |
+|---|---|
+| Default to `"base"` for standalone icons | Standard size matches Shopify Admin convention |
+| Use `"small"` ONLY when the icon appears inline with text or in compact components | Small icons in large contexts look broken |
+| NEVER use CSS to resize icons | Polaris handles icon sizing — custom CSS breaks alignment |
+
+---
+
+## Icon Integration with Other Components
+
+Icons appear in buttons, badges, chips, text fields, and standalone. Each context has strict rules.
+
+### Icons in Buttons
+
+Buttons accept an `icon` attribute directly — you do NOT nest `<s-icon>` inside `<s-button>`.
+
+```jsx
+// ✅ CORRECT — icon attribute on button
+<s-button icon="plus" variant="primary">Add product</s-button>
+<s-button icon="delete" tone="critical">Delete</s-button>
+<s-button icon="save" variant="primary">Save</s-button>
+
+// Icon-only button (no text label) — MUST have accessible label
+<s-button icon="menu-vertical" accessibilityLabel="More actions"></s-button>
+
+// ❌ NEVER — do not nest s-icon inside s-button
+// <s-button><s-icon type="plus"></s-icon> Add product</s-button>
+```
+
+| Rule | Rationale |
+|---|---|
+| Use the `icon` attribute on `<s-button>` | Direct attribute — NEVER nest `<s-icon>` inside buttons |
+| Icon-only buttons MUST have `accessibilityLabel` | Screen readers need a text alternative when no visible label exists |
+| Icon choice MUST match the button action | `save` for save, `delete` for delete, `plus` for add — NEVER arbitrary |
+
+### Icons in Badges
+
+Badges accept an `icon` attribute directly.
+
+```jsx
+// ✅ CORRECT — icon attribute on badge
+<s-badge tone="success" icon="check-circle">Active</s-badge>
+<s-badge tone="warning" icon="alert-triangle">Pending</s-badge>
+<s-badge tone="critical" icon="alert-circle">Error</s-badge>
+<s-badge tone="info" icon="info">Draft</s-badge>
+```
+
+| Rule | Rationale |
+|---|---|
+| Badge icon tone MUST match badge tone | A success badge with a critical icon confuses users |
+| Use icons in badges ONLY when they add meaning | Decorative badge icons add visual noise |
+
+### Icons in Text Fields
+
+Text fields accept an `icon` attribute for the leading icon.
+
+```jsx
+// ✅ CORRECT — icon attribute on text-field
+<s-text-field label="Search" icon="search" placeholder="Search products"></s-text-field>
+<s-text-field label="Product" icon="product" placeholder="Enter product name"></s-text-field>
+<s-text-field label="Email" icon="email" placeholder="you@example.com"></s-text-field>
+```
+
+### Standalone Icons
+
+Use `<s-icon>` directly when the icon is not inside another component.
+
+```jsx
+// Status indicator in a stack
+<s-stack direction="inline" gap="200" align-items="center">
+  <s-icon type="check-circle" tone="success"></s-icon>
+  <s-text>Order fulfilled</s-text>
+</s-stack>
+
+// Informational icon with tooltip
+<s-icon type="info" color="subdued" interestFor="shipping-tip"></s-icon>
+<s-tooltip id="shipping-tip">Shipping rates are calculated at checkout</s-tooltip>
+```
+
+### Icon Integration Rules
+
+| Rule | Rationale |
+|---|---|
+| Components with `icon` attribute: use the attribute DIRECTLY | `s-button`, `s-badge`, `s-text-field` — NEVER nest `<s-icon>` inside them |
+| Standalone icons: use `<s-icon>` component | Only when no parent component has an `icon` attribute |
+| Standalone icons MUST be paired with text | An icon alone is ambiguous — always provide adjacent text or a tooltip |
+| Exception: icon-only buttons with `accessibilityLabel` | Acceptable when space is constrained and the icon is universally recognizable |
+
+---
+
+## Decision Framework: Which Icon to Use
+
+### Actions
+
+| Action | Icon Name | Context |
+|---|---|---|
+| Add / Create | `plus` | Primary action buttons, "Add product", "Create order" |
+| Save | `save` | Save buttons, contextual save bar |
+| Edit | `edit` | Edit buttons, inline editing triggers |
+| Delete | `delete` | Destructive actions — ALWAYS pair with `tone="critical"` |
+| Duplicate | `duplicate` | Copy/clone resource |
+| Archive | `archive` | Archive actions |
+| Search | `search` | Search fields, filter triggers |
+| Filter | `filter` | Filter bar toggles |
+| Sort | `sort` | Sort controls |
+| Import | `import` | Data import actions |
+| Export | `export` | Data export actions |
+| Print | `print` | Print actions |
+| Refresh | `refresh` | Manual refresh triggers |
+| Undo | `undo` | Undo actions |
+| Redo | `redo` | Redo actions |
+
+### Navigation
+
+| Action | Icon Name | Context |
+|---|---|---|
+| Home | `home` | Dashboard/home navigation |
+| Back / Previous | `arrow-left` | Back navigation |
+| Forward / Next | `arrow-right` | Forward navigation |
+| Up | `arrow-up` | Upward navigation or "move up" |
+| Down | `arrow-down` | Downward navigation or "move down" |
+| External link | `external` | Links that open outside the app |
+| Expand chevron | `chevron-down` | Expandable sections, dropdowns |
+| Collapse chevron | `chevron-up` | Collapsible sections |
+| Navigate right | `chevron-right` | Drill-down navigation |
+| Navigate left | `chevron-left` | Breadcrumb-style back navigation |
+| Menu | `menu` | Hamburger/mobile menu |
+| More actions | `menu-vertical` | Overflow action menus |
+
+### Status
+
+| Status | Icon Name | Tone | Context |
+|---|---|---|---|
+| Success / Complete | `check-circle` | `success` | Fulfilled orders, active products |
+| Warning | `alert-triangle` | `warning` | Low inventory, expiring items |
+| Error / Critical | `alert-circle` | `critical` | Failed payments, validation errors |
+| Info | `info` | `info` | Help text, informational banners |
+| Caution | `alert-diamond` | `caution` | Advisory notices |
+| Pending / In progress | `clock` | `neutral` | Processing states |
+| Disabled | `disabled` | `neutral` | Unavailable features |
+
+### E-Commerce Domain
+
+| Concept | Icon Name | Context |
+|---|---|---|
+| Product | `product` | Product references, product fields |
+| Collection | `collection` | Collection references |
+| Order | `order` | Order references |
+| Cart | `cart` | Cart references |
+| Money / Price | `money` | Pricing fields, financial data |
+| Discount | `discount` | Discount code references |
+| Gift card | `gift-card` | Gift card references |
+| Delivery / Shipping | `delivery` | Shipping references |
+| Inventory | `inventory` | Inventory references |
+| Customer | `person` | Customer references |
+| Store | `store` | Store references |
+| Code | `code` | Code/script references |
+| Email | `email` | Email references |
+| Image | `image` | Media/image references |
+| Link | `link` | URL/link references |
+| Calendar | `calendar` | Date references |
+| Credit card | `credit-card` | Payment method references |
+| Apps | `apps` | App/integration references |
+| Settings / Gear | `settings` | Configuration references |
+
+---
+
+## Available Icon Names — Full Catalog
+
+The following icon names are valid for the `type` attribute of `<s-icon>` and the `icon` attribute of components like `<s-button>`, `<s-badge>`, and `<s-text-field>`.
+
+### Alphabetical Reference
+
+```
+adjust, affiliate, airplane,
+alert-bubble, alert-circle, alert-diamond, alert-location, alert-octagon,
+alert-octagon-filled, alert-triangle, alert-triangle-filled,
+app-extension, apps, archive,
+arrow-down, arrow-down-circle, arrow-down-right,
+arrow-left, arrow-left-circle,
+arrow-right, arrow-right-circle,
+arrow-up, arrow-up-circle, arrow-up-right,
+arrows-in-horizontal, arrows-out-horizontal,
+attach, automate,
+backspace, bank, barcode, battery-low, blog, bolt, bolt-filled,
+book, book-open, bug, bullet, bullhorn,
+calendar, camera, camera-flip, caret-down, caret-up,
+cart, cart-abandoned, cart-down, cart-filled, cart-sale, cart-send, cart-up,
+cash-dollar, catalog, categories,
+chart-cohort, chart-donut, chart-funnel, chart-funnel-filled,
+chart-histogram-first, chart-histogram-first-filled,
+chart-histogram-flat, chart-histogram-flat-filled,
+chart-histogram-full, chart-histogram-full-filled,
+chart-histogram-growth, chart-histogram-growth-filled,
+chart-histogram-second, chart-histogram-second-filled,
+chart-horizontal, chart-line, chart-stacked, chart-vertical,
+chat, check, check-circle, check-circle-filled,
+chevron-down, chevron-left, chevron-right, chevron-up,
+circle, circle-dashed, circle-down, circle-info, circle-left,
+circle-person, circle-right, circle-up,
+clipboard, clipboard-check, clipboard-checklist,
+clock, code, code-add,
+collection, collection-featured, collection-reference,
+color, color-none,
+compose, confetti, connect, content,
+credit-card, credit-card-cancel, credit-card-percent, credit-card-reader,
+credit-card-secure, cursor, cursor-banner, cursor-option,
+database, delete, delivery, delivery-filled,
+desktop, diamond-alert, disabled, disabled-filled,
+discount, discount-add, discount-automatic, discount-code, discount-remove,
+dns, dock-floating, dock-side,
+domain, domain-landing-page, domain-new, domain-redirect, draft-order,
+drag-handle, drawer,
+duplicate,
+edit, email, email-follow-up, email-newsletter,
+empty, enter, envelope, eraser, exchange, exit, export, external,
+eye-check-mark, eye-dropper, eye-first,
+file, file-filled, filter,
+flag, flip-horizontal, flip-vertical, flower,
+folder, folder-add, folder-down, folder-remove, folder-up,
+food, footer, forms-divider, forms-heading, forms-paragraph, fulfill,
+games, gauge, gift-card, globe, globe-asia, globe-europe,
+grid, group,
+hashtag, header, heart, hide, hide-filled, highlight,
+home, home-filled,
+icons, identity-card, image, image-add, image-alt, image-explore, image-magic, images,
+import, incentive, incomplete, info, install, inventory, inventory-edit,
+inventory-list, inventory-sale, inventory-transfer,
+keyboard-hide, keypad,
+label-printer, language, layout-block, layout-buy-button, layout-column-1, layout-columns-2,
+layout-columns-3, layout-footer, layout-header, layout-logo-block, layout-popup,
+layout-rows-2, layout-rows-3, layout-section, layout-sidebar-left, layout-sidebar-right,
+legal, lightbulb, link, list-bulleted, list-numbered, live, location,
+location-none, lock, lock-filled,
+magic, magnifying-glass, markets, maximize, measurement, mega-phone,
+menu, menu-horizontal, menu-vertical, merge, metafield, metafield-list,
+metaobject, metaobject-list, metaobject-reference,
+microphone, minimize, minus, minus-circle, mobile,
+mock, money, monitor,
+nature, note,
+notification, notification-filled,
+order, order-draft, order-fulfilled, order-repeat, order-unfulfilled,
+organization, outdent,
+package, package-fulfilled, package-on-hold, package-returned, package-unfulfilled,
+page, page-add, page-attachment, page-clone, page-down, page-reference,
+page-remove, page-up, paint-brush, palette,
+paper-check, paste, pause-circle, payment, payment-capture, payment-filled,
+pen, person, person-add, person-exit, person-filled, person-lock, person-remove, person-segment,
+phone, pin, pin-filled, plan, play, play-circle, plus, plus-circle,
+point-of-sale, polaris,
+price-list, print, product, product-add, product-cost, product-list,
+product-reference, product-remove, product-return, profile,
+question-circle, question-circle-filled,
+receipt, receipt-dollar, receipt-euro, receipt-folded,
+receipt-paid, receipt-pound, receipt-refund, receipt-rupee, receipt-yen,
+redo, reference, refresh, remove-background, replace, replay, reset, return,
+risk, rocket,
+san-serif, save, search, search-list, search-recent, search-resource,
+section, send, serif, server, settings, share, shield-check,
+shield-pending, shipping-label, shop, shopcode, sidekick, slideshow, smile,
+social-ad, social-post, sort, star, star-filled, star-half, status, status-active,
+stop-circle, store, store-managed, store-online, sun, sync,
+table, target, tax, team, text, text-align-center, text-align-left,
+text-align-right, text-block, text-color, text-font, text-grammar,
+text-in-columns, text-in-rows, text-indent, text-title, text-truncate,
+text-with-image, theme, theme-edit, theme-store, thumbs-down, thumbs-up,
+tip-jar, toggle, transfer, transfer-in, transfer-internal, transfer-out,
+transpose, trash, type,
+undo, unknown, unlock, unlock-filled, update, upload,
+variant, view, viewport-narrow, viewport-short, viewport-tall, viewport-wide,
+wallet, wand, watch, wifi,
+x, x-circle, x-small
+```
+
+> **Important**: This list is sourced from the official Shopify Polaris documentation. The icon catalog is unversioned and updated automatically by Shopify. If an icon name does not render, verify against the live documentation at [shopify.dev/docs/api/app-home/web-components/media-and-visuals/icon](https://shopify.dev/docs/api/app-home/web-components/media-and-visuals/icon).
+
+---
+
+## Patterns — Production Examples
+
+### Status Row in a Card
+
+```jsx
+<s-card>
+  <span slot="title">Order Status</span>
+  <s-stack gap="300">
+    <s-stack direction="inline" gap="200" align-items="center">
+      <s-icon type="check-circle" tone="success"></s-icon>
+      <s-text>Payment captured</s-text>
+    </s-stack>
+    <s-stack direction="inline" gap="200" align-items="center">
+      <s-icon type="delivery" tone="info"></s-icon>
+      <s-text>Shipped — tracking number added</s-text>
+    </s-stack>
+    <s-stack direction="inline" gap="200" align-items="center">
+      <s-icon type="clock" tone="neutral"></s-icon>
+      <s-text>Awaiting fulfillment</s-text>
+    </s-stack>
+  </s-stack>
+</s-card>
+```
+
+### Action Button Group with Icons
+
+```jsx
+<s-stack direction="inline" gap="200">
+  <s-button icon="plus" variant="primary">Add product</s-button>
+  <s-button icon="import">Import</s-button>
+  <s-button icon="export">Export</s-button>
+</s-stack>
+```
+
+### Icon-Only Overflow Menu
+
+```jsx
+<s-button
+  icon="menu-vertical"
+  variant="tertiary"
+  command-for="row-actions"
+  accessibilityLabel="More actions"
+></s-button>
+<s-menu id="row-actions" accessibility-label="Actions">
+  <s-button icon="edit" variant="tertiary">Edit</s-button>
+  <s-button icon="duplicate" variant="tertiary">Duplicate</s-button>
+  <s-button icon="archive" variant="tertiary">Archive</s-button>
+  <s-button icon="delete" variant="tertiary" tone="critical">Delete</s-button>
+</s-menu>
+```
+
+### Informational Icon with Tooltip
+
+```jsx
+<s-stack direction="inline" gap="100" align-items="center">
+  <s-text>Shipping rates</s-text>
+  <s-icon
+    type="info"
+    size="small"
+    color="subdued"
+    interestFor="shipping-info"
+  ></s-icon>
+  <s-tooltip id="shipping-info">
+    Rates are calculated based on destination and package weight.
+  </s-tooltip>
+</s-stack>
+```
+
+### Badge with Icon — Status Indicators
+
+```jsx
+<s-stack direction="inline" gap="200">
+  <s-badge tone="success" icon="check-circle">Fulfilled</s-badge>
+  <s-badge tone="warning" icon="alert-triangle">Partial</s-badge>
+  <s-badge tone="critical" icon="x-circle">Cancelled</s-badge>
+  <s-badge tone="info" icon="clock">Pending</s-badge>
+</s-stack>
+```
+
+### Empty State with Thematic Icon
+
+```jsx
+<s-card>
+  <s-empty-state>
+    <s-icon type="product" size="base" color="subdued"></s-icon>
+    <span slot="heading">No products yet</span>
+    <span slot="description">
+      Add your first product to start selling.
+    </span>
+    <s-button slot="action" variant="primary" icon="plus">
+      Add product
+    </s-button>
+  </s-empty-state>
+</s-card>
+```
+
+---
+
+## Anti-Patterns
+
+```
+❌ Custom SVG icons                    → NEVER use inline SVG or external icon libraries
+❌ Icon fonts (Font Awesome, etc.)     → NEVER import third-party icon fonts
+❌ CSS background-image for icons      → NEVER use CSS to render icons
+❌ <img> tags for icons                → NEVER use image elements for iconography
+❌ Nesting <s-icon> inside <s-button>  → Use the icon attribute on s-button directly
+❌ Icons without text or tooltip       → ALWAYS pair icons with text (except icon-only buttons with accessibilityLabel)
+❌ CSS transform/scale on icons        → NEVER resize icons with CSS — use the size prop
+❌ Custom colors on icons              → NEVER use CSS color overrides — use tone and color props
+❌ tone="critical" for decoration      → NEVER use semantic tones for non-semantic purposes
+❌ Inconsistent icon usage             → ALWAYS use the same icon for the same action across the app
+❌ Animated icons                      → Icons MUST be static — use s-spinner for loading indicators
+```
+
+---
+
+## Accessibility Rules
+
+| Rule | Rationale |
+|---|---|
+| Standalone icons MUST have adjacent text or a tooltip via `interestFor` | Icons alone are invisible to screen readers |
+| Icon-only buttons MUST have `accessibilityLabel` | Screen readers announce the label in place of visible text |
+| Tone MUST match the semantic intent | Assistive technologies may convey tone information |
+| NEVER use icons as the sole means of communicating information | Color-blind users cannot distinguish tones — text MUST accompany icons |
+| Decorative icons (purely visual, no meaning) MUST use `color="subdued"` and have adjacent text | Prevents users from assigning meaning to decorative elements |
+
+---
+
+## Limitations
+
+| Limitation | Implication |
+|---|---|
+| Icons are limited to the predefined Polaris catalog | CANNOT add custom icons — redesign the UI if needed |
+| No animation support on icons | Use `<s-spinner>` for loading states — NEVER animate icons |
+| Color is controlled exclusively by `tone` and `color` props | Custom colors, gradients, and CSS overrides are NOT supported |
+| No multi-color icons | All icons are monochrome — if you need illustrations, use `<s-image>` |
+| Icon catalog is unversioned and auto-updated by Shopify | New icons may appear; existing icons are never removed without deprecation notice |
+
+---
+
+## Enforcement Checklist
+
+Every component using icons MUST pass this checklist:
+
+```
+ICON SOURCE
+  ☐ All icons use <s-icon> or component icon attribute — zero custom SVGs
+  ☐ All icon names are valid Polaris catalog entries
+  ☐ Zero third-party icon libraries imported
+
+COMPONENT INTEGRATION
+  ☐ <s-button> uses icon attribute — never nested <s-icon>
+  ☐ <s-badge> uses icon attribute — never nested <s-icon>
+  ☐ <s-text-field> uses icon attribute — never nested <s-icon>
+  ☐ Standalone icons use <s-icon> component directly
+
+ACCESSIBILITY
+  ☐ Icon-only buttons have accessibilityLabel
+  ☐ Standalone icons have adjacent text or tooltip (interestFor)
+  ☐ Semantic tones match the intent of the content
+
+CONSISTENCY
+  ☐ Same action uses same icon across all pages
+  ☐ Status indicators use consistent icon + tone pairings
+  ☐ No decorative icons without supporting text
+
+SIZING AND COLOR
+  ☐ Icons use size prop (small/base) — zero CSS sizing
+  ☐ Icons use tone and color props — zero CSS color overrides
+  ☐ All spacing around icons uses Polaris gap tokens
+```

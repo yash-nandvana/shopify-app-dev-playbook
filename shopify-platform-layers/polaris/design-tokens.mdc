@@ -1,0 +1,1002 @@
+---
+description: Polaris Design Tokens Guide — Complete CSS custom property reference for color, spacing, typography, borders, shadows, motion, breakpoints, and z-index in Shopify embedded apps using Polaris v11+ web components.
+globs: ["app/routes/**/*.jsx", "app/components/**/*.jsx", "app/**/*.css"]
+alwaysApply: false
+---
+
+# Polaris Design Tokens Guide
+
+## Governing Principle
+
+Every visual property in a Shopify embedded app — color, spacing, typography, borders, shadows, motion, sizing — MUST use Polaris design tokens via CSS custom properties prefixed with `--p-`. Hard-coded pixel values, hex colors, font stacks, and raw timing values are NEVER acceptable.
+
+**Polaris tokens are the single source of truth for visual design. No exceptions.**
+
+---
+
+## How Tokens Work
+
+Polaris tokens are CSS custom properties injected into the `:root` of every Shopify embedded app by the Polaris CDN script. They are available globally without any import or setup.
+
+```css
+/* ✅ CORRECT — Polaris tokens */
+.custom-card {
+  background: var(--p-color-bg-surface);
+  color: var(--p-color-text);
+  padding: var(--p-space-400);
+  border-radius: var(--p-border-radius-200);
+  box-shadow: var(--p-shadow-100);
+  font-family: var(--p-font-family-sans);
+}
+
+/* ❌ NEVER — hard-coded values */
+.custom-card {
+  background: #ffffff;
+  color: #333333;
+  padding: 16px;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  font-family: -apple-system, sans-serif;
+}
+```
+
+### Why Tokens, Not Values
+
+| Reason | Detail |
+|---|---|
+| Dark mode compatibility | Token values change automatically when Shopify Admin switches themes |
+| Platform consistency | Your app looks native to Shopify Admin on every surface |
+| Future-proofing | When Shopify updates the design system, your app updates automatically |
+| Accessibility | Token colors guarantee WCAG AA contrast ratios |
+
+---
+
+## Token Categories — Complete Reference
+
+### 1. Color Tokens
+
+Color tokens are the most extensive category. They are organized by purpose: backgrounds, text, borders, icons, and interactive states.
+
+#### Background Colors — `--p-color-bg-*`
+
+| Token | Use Case |
+|---|---|
+| `--p-color-bg` | Page-level background |
+| `--p-color-bg-surface` | Card and section backgrounds (primary surface) |
+| `--p-color-bg-surface-secondary` | Secondary surface — alternating rows, nested containers |
+| `--p-color-bg-surface-tertiary` | Third-level surface — deeply nested content |
+| `--p-color-bg-surface-hover` | Surface hover state |
+| `--p-color-bg-surface-active` | Surface active/pressed state |
+| `--p-color-bg-surface-selected` | Selected row or item background |
+| `--p-color-bg-surface-disabled` | Disabled surface — inputs, buttons |
+| `--p-color-bg-surface-success` | Success state background (green tint) |
+| `--p-color-bg-surface-warning` | Warning state background (yellow tint) |
+| `--p-color-bg-surface-critical` | Critical/error state background (red tint) |
+| `--p-color-bg-surface-caution` | Caution state background |
+| `--p-color-bg-surface-info` | Informational state background (blue tint) |
+| `--p-color-bg-surface-brand` | Brand-specific surface |
+| `--p-color-bg-fill` | Filled background for primary elements (buttons, badges) |
+| `--p-color-bg-fill-hover` | Filled background hover state |
+| `--p-color-bg-fill-active` | Filled background active state |
+| `--p-color-bg-fill-selected` | Filled background selected state |
+| `--p-color-bg-fill-disabled` | Filled background disabled state |
+| `--p-color-bg-fill-success` | Filled success background |
+| `--p-color-bg-fill-warning` | Filled warning background |
+| `--p-color-bg-fill-critical` | Filled critical background |
+| `--p-color-bg-fill-caution` | Filled caution background |
+| `--p-color-bg-fill-info` | Filled info background |
+| `--p-color-bg-fill-brand` | Filled brand background |
+| `--p-color-bg-fill-brand-hover` | Brand fill hover state |
+| `--p-color-bg-fill-brand-active` | Brand fill active state |
+| `--p-color-bg-fill-brand-selected` | Brand fill selected state |
+| `--p-color-bg-fill-brand-disabled` | Brand fill disabled state |
+| `--p-color-bg-fill-secondary` | Secondary fill background |
+| `--p-color-bg-fill-secondary-hover` | Secondary fill hover state |
+| `--p-color-bg-fill-secondary-active` | Secondary fill active state |
+| `--p-color-bg-fill-tertiary` | Tertiary fill |
+| `--p-color-bg-fill-tertiary-hover` | Tertiary fill hover |
+| `--p-color-bg-fill-tertiary-active` | Tertiary fill active |
+| `--p-color-bg-fill-transparent` | Transparent fill for ghost elements |
+| `--p-color-bg-fill-transparent-hover` | Transparent fill hover |
+| `--p-color-bg-fill-transparent-active` | Transparent fill active |
+| `--p-color-bg-fill-transparent-selected` | Transparent fill selected |
+| `--p-color-bg-fill-emphasis` | Emphasis fill — high-visibility elements |
+| `--p-color-bg-fill-emphasis-hover` | Emphasis fill hover |
+| `--p-color-bg-fill-emphasis-active` | Emphasis fill active |
+| `--p-color-bg-fill-inverse` | Inverse fill — dark elements on light bg or vice versa |
+| `--p-color-bg-fill-inverse-hover` | Inverse fill hover |
+| `--p-color-bg-fill-inverse-active` | Inverse fill active |
+| `--p-color-bg-fill-magic` | AI/magic features fill |
+| `--p-color-bg-fill-magic-secondary` | Secondary magic fill |
+| `--p-color-bg-fill-magic-secondary-hover` | Secondary magic fill hover |
+| `--p-color-bg-fill-magic-secondary-active` | Secondary magic fill active |
+| `--p-color-bg-surface-magic` | Magic surface background |
+| `--p-color-bg-surface-magic-hover` | Magic surface hover |
+| `--p-color-bg-surface-magic-active` | Magic surface active |
+| `--p-color-bg-surface-inverse` | Inverse surface background |
+| `--p-color-bg-inverse` | Full inverse background |
+
+#### Text Colors — `--p-color-text-*`
+
+| Token | Use Case |
+|---|---|
+| `--p-color-text` | Primary body text |
+| `--p-color-text-secondary` | Secondary/supporting text |
+| `--p-color-text-disabled` | Disabled text |
+| `--p-color-text-link` | Link text |
+| `--p-color-text-link-hover` | Link hover state |
+| `--p-color-text-link-active` | Link active state |
+| `--p-color-text-success` | Success text (green) |
+| `--p-color-text-warning` | Warning text (yellow/orange) |
+| `--p-color-text-critical` | Critical text (red) |
+| `--p-color-text-caution` | Caution text |
+| `--p-color-text-info` | Informational text (blue) |
+| `--p-color-text-brand` | Brand-colored text |
+| `--p-color-text-brand-hover` | Brand text hover |
+| `--p-color-text-brand-on-bg-fill` | Brand text on filled backgrounds |
+| `--p-color-text-brand-on-bg-fill-hover` | Brand text on fill hover |
+| `--p-color-text-brand-on-bg-fill-active` | Brand text on fill active |
+| `--p-color-text-brand-on-bg-fill-disabled` | Brand text on fill disabled |
+| `--p-color-text-inverse` | Text on inverse/dark backgrounds |
+| `--p-color-text-inverse-secondary` | Secondary text on inverse backgrounds |
+| `--p-color-text-on-fill` | Text on filled backgrounds (buttons, badges) |
+| `--p-color-text-on-fill-hover` | Text on fill hover |
+| `--p-color-text-on-fill-active` | Text on fill active |
+| `--p-color-text-on-fill-disabled` | Text on fill disabled |
+| `--p-color-text-emphasis` | Emphasized text |
+| `--p-color-text-emphasis-hover` | Emphasized text hover |
+| `--p-color-text-emphasis-active` | Emphasized text active |
+| `--p-color-text-emphasis-on-bg-fill` | Emphasized text on fill |
+| `--p-color-text-emphasis-on-bg-fill-hover` | Emphasized text on fill hover |
+| `--p-color-text-emphasis-on-bg-fill-active` | Emphasized text on fill active |
+| `--p-color-text-magic` | AI/magic feature text |
+| `--p-color-text-magic-secondary` | Secondary magic text |
+| `--p-color-text-magic-on-bg-fill` | Magic text on fill |
+
+#### Border Colors — `--p-color-border-*`
+
+| Token | Use Case |
+|---|---|
+| `--p-color-border` | Default border color |
+| `--p-color-border-secondary` | Secondary border — subtle dividers |
+| `--p-color-border-tertiary` | Tertiary border — very subtle |
+| `--p-color-border-hover` | Border hover state |
+| `--p-color-border-focus` | Border focus state (input focus rings) |
+| `--p-color-border-disabled` | Disabled border |
+| `--p-color-border-success` | Success border |
+| `--p-color-border-warning` | Warning border |
+| `--p-color-border-critical` | Critical/error border |
+| `--p-color-border-caution` | Caution border |
+| `--p-color-border-info` | Informational border |
+| `--p-color-border-brand` | Brand border |
+| `--p-color-border-emphasis` | Emphasis border |
+| `--p-color-border-inverse` | Inverse border |
+| `--p-color-border-magic` | Magic feature border |
+| `--p-color-border-magic-secondary` | Secondary magic border |
+| `--p-color-border-gradient` | Gradient border |
+
+#### Icon Colors — `--p-color-icon-*`
+
+| Token | Use Case |
+|---|---|
+| `--p-color-icon` | Default icon color |
+| `--p-color-icon-secondary` | Secondary/subdued icon |
+| `--p-color-icon-disabled` | Disabled icon |
+| `--p-color-icon-hover` | Icon hover state |
+| `--p-color-icon-active` | Icon active state |
+| `--p-color-icon-success` | Success icon |
+| `--p-color-icon-warning` | Warning icon |
+| `--p-color-icon-critical` | Critical icon |
+| `--p-color-icon-caution` | Caution icon |
+| `--p-color-icon-info` | Informational icon |
+| `--p-color-icon-brand` | Brand icon |
+| `--p-color-icon-emphasis` | Emphasis icon |
+| `--p-color-icon-emphasis-hover` | Emphasis icon hover |
+| `--p-color-icon-emphasis-active` | Emphasis icon active |
+| `--p-color-icon-inverse` | Icon on inverse background |
+| `--p-color-icon-on-fill` | Icon on filled background |
+| `--p-color-icon-magic` | Magic feature icon |
+
+#### Color Decision Framework
+
+```
+What is the element?
+  Background → --p-color-bg-* (surface for cards, fill for interactive)
+  Text → --p-color-text-*
+  Border → --p-color-border-*
+  Icon → --p-color-icon-*
+
+What is the state?
+  Default → base token (no suffix or no state suffix)
+  Hover → *-hover
+  Active/Pressed → *-active
+  Selected → *-selected
+  Disabled → *-disabled
+  Focus → *-focus (borders only)
+
+What is the semantic intent?
+  Neutral → base token
+  Success → *-success
+  Warning → *-warning
+  Critical → *-critical
+  Caution → *-caution
+  Info → *-info
+  Brand → *-brand
+  Magic/AI → *-magic
+  Emphasis → *-emphasis
+  Inverse (dark/light flip) → *-inverse
+```
+
+---
+
+### 2. Space Tokens — `--p-space-*`
+
+Space tokens control ALL spacing: padding, margin, gap, and offsets.
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-space-0` | 0px | Reset spacing |
+| `--p-space-025` | 1px | Hairline spacing (rarely used) |
+| `--p-space-050` | 2px | Minimal spacing — tight inline elements |
+| `--p-space-100` | 4px | Tight spacing — icon-to-text gap |
+| `--p-space-150` | 6px | Between closely related inline elements |
+| `--p-space-200` | 8px | Button group gaps, inline element spacing |
+| `--p-space-300` | 12px | Form field gaps within a card |
+| `--p-space-400` | 16px | Card-to-card gaps, standard section spacing |
+| `--p-space-500` | 20px | Section padding within complex layouts |
+| `--p-space-600` | 24px | Large section separators |
+| `--p-space-800` | 32px | Page-level section separation |
+| `--p-space-1000` | 40px | Extra-large spacing (hero sections) |
+| `--p-space-1200` | 48px | Maximum spacing tier |
+| `--p-space-1600` | 64px | Page-level extremes |
+
+```css
+/* Standard card interior spacing */
+.card-content {
+  padding: var(--p-space-400);
+  gap: var(--p-space-300);
+}
+
+/* Tight inline element spacing */
+.inline-group {
+  gap: var(--p-space-200);
+}
+
+/* Page section separation */
+.page-sections {
+  gap: var(--p-space-400);
+}
+```
+
+#### Space Token Rules
+
+| Rule | Rationale |
+|---|---|
+| Card-to-card spacing: `--p-space-400` | Matches Shopify Admin convention |
+| Form field spacing: `--p-space-300` | Tighter spacing for grouped fields |
+| Inline button groups: `--p-space-200` | Related actions stay visually grouped |
+| NEVER mix pixel values with tokens | Inconsistent spacing breaks visual rhythm |
+| NEVER use `--p-space-800` between cards | `800` is for major page sections, not cards |
+
+---
+
+### 3. Font Tokens — `--p-font-*`
+
+Typography tokens control font families, sizes, weights, and line heights.
+
+#### Font Family
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-font-family-sans` | System sans-serif stack | ALL text in Shopify Admin context |
+| `--p-font-family-mono` | System monospace stack | Code blocks, API keys, SKUs |
+
+#### Font Size
+
+| Token | Approx Value | Use Case |
+|---|---|---|
+| `--p-font-size-275` | 11px | Smallest text — badges, timestamps |
+| `--p-font-size-300` | 12px | Caption text, helper text, metadata |
+| `--p-font-size-325` | 13px | Secondary body text |
+| `--p-font-size-350` | 14px | Primary body text (default) |
+| `--p-font-size-400` | 16px | Emphasized body, subheadings |
+| `--p-font-size-500` | 20px | Section headings |
+| `--p-font-size-600` | 24px | Page headings |
+| `--p-font-size-750` | 30px | Large headings |
+| `--p-font-size-800` | 32px | Hero headings |
+| `--p-font-size-900` | 36px | Display text |
+| `--p-font-size-1000` | 40px | Maximum text size |
+
+#### Font Weight
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-font-weight-regular` | 400 | Body text |
+| `--p-font-weight-medium` | 500 | Emphasized text, labels |
+| `--p-font-weight-semibold` | 600 | Headings, strong emphasis |
+| `--p-font-weight-bold` | 700 | Maximum emphasis (rare) |
+
+#### Line Height
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-font-line-height-300` | 16px | Tight — badges, single-line items |
+| `--p-font-line-height-400` | 20px | Standard body text |
+| `--p-font-line-height-500` | 24px | Larger body text, subheadings |
+| `--p-font-line-height-600` | 28px | Section headings |
+| `--p-font-line-height-700` | 32px | Page headings |
+| `--p-font-line-height-800` | 36px | Large headings |
+| `--p-font-line-height-1000` | 44px | Display text |
+
+#### Letter Spacing
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-font-letter-spacing-densest` | -0.54px | Tightest — large headings |
+| `--p-font-letter-spacing-denser` | -0.3px | Headings |
+| `--p-font-letter-spacing-dense` | -0.2px | Subheadings, emphasized text |
+| `--p-font-letter-spacing-normal` | 0px | Body text (default) |
+
+```css
+/* Custom heading style using tokens */
+.custom-heading {
+  font-family: var(--p-font-family-sans);
+  font-size: var(--p-font-size-600);
+  font-weight: var(--p-font-weight-semibold);
+  line-height: var(--p-font-line-height-600);
+  letter-spacing: var(--p-font-letter-spacing-denser);
+  color: var(--p-color-text);
+}
+
+/* Code/monospace text */
+.code-snippet {
+  font-family: var(--p-font-family-mono);
+  font-size: var(--p-font-size-300);
+  color: var(--p-color-text);
+  background: var(--p-color-bg-surface-secondary);
+  padding: var(--p-space-100) var(--p-space-200);
+  border-radius: var(--p-border-radius-100);
+}
+```
+
+---
+
+### 4. Border Tokens — `--p-border-*`
+
+#### Border Width
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-border-width-0` | 0px | No border |
+| `--p-border-width-0165` | 0.66px | Hairline border |
+| `--p-border-width-025` | 1px | Default border width |
+| `--p-border-width-050` | 2px | Emphasized border |
+| `--p-border-width-100` | 4px | Heavy border / indicator bar |
+
+#### Border Radius
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-border-radius-0` | 0px | No rounding |
+| `--p-border-radius-050` | 2px | Subtle rounding — badges, chips |
+| `--p-border-radius-100` | 4px | Default rounding — inputs, small elements |
+| `--p-border-radius-150` | 6px | Medium rounding — buttons |
+| `--p-border-radius-200` | 8px | Card-level rounding |
+| `--p-border-radius-300` | 12px | Large rounding — modal, prominent elements |
+| `--p-border-radius-400` | 16px | Extra-large rounding |
+| `--p-border-radius-500` | 20px | Maximum rounding tier |
+| `--p-border-radius-750` | 30px | Pill-shaped elements |
+| `--p-border-radius-full` | 9999px | Full circle — avatars, dot indicators |
+
+```css
+/* Card-like custom container */
+.custom-container {
+  border: var(--p-border-width-025) solid var(--p-color-border);
+  border-radius: var(--p-border-radius-200);
+  background: var(--p-color-bg-surface);
+  padding: var(--p-space-400);
+}
+
+/* Pill badge */
+.pill-badge {
+  border-radius: var(--p-border-radius-750);
+  padding: var(--p-space-050) var(--p-space-200);
+  background: var(--p-color-bg-fill-secondary);
+  font-size: var(--p-font-size-275);
+}
+
+/* Circle avatar placeholder */
+.avatar-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--p-border-radius-full);
+  background: var(--p-color-bg-fill-brand);
+  color: var(--p-color-text-on-fill);
+}
+```
+
+#### v11 Border Migration
+
+v11 replaced the old composite border tokens with separate width + color composition:
+
+```css
+/* ❌ DEPRECATED (pre-v11) */
+/* border: var(--p-border-divider); */
+
+/* ✅ v11+ — compose width and color separately */
+border: var(--p-border-width-025) solid var(--p-color-border);
+border-bottom: var(--p-border-width-025) solid var(--p-color-border-secondary);
+```
+
+---
+
+### 5. Shadow Tokens — `--p-shadow-*`
+
+| Token | Use Case |
+|---|---|
+| `--p-shadow-0` | No shadow |
+| `--p-shadow-100` | Subtle shadow — cards, small elevated elements |
+| `--p-shadow-200` | Medium shadow — dropdowns, popovers |
+| `--p-shadow-300` | Prominent shadow — modals, dialogs |
+| `--p-shadow-400` | Strong shadow — overlays, major floating elements |
+| `--p-shadow-500` | Maximum shadow — top-level overlays |
+| `--p-shadow-bevel-100` | Inner bevel — pressed/inset effects |
+| `--p-shadow-inset-100` | Inset shadow — input fields |
+| `--p-shadow-inset-200` | Deeper inset — active input states |
+| `--p-shadow-button` | Button-specific shadow |
+| `--p-shadow-button-hover` | Button hover shadow |
+| `--p-shadow-button-inset` | Button pressed/inset shadow |
+| `--p-shadow-button-primary` | Primary button shadow |
+| `--p-shadow-button-primary-hover` | Primary button hover shadow |
+| `--p-shadow-button-primary-inset` | Primary button pressed shadow |
+| `--p-shadow-button-primary-critical` | Critical button shadow |
+| `--p-shadow-button-primary-critical-hover` | Critical button hover shadow |
+| `--p-shadow-button-primary-critical-inset` | Critical button pressed shadow |
+| `--p-shadow-button-primary-success` | Success button shadow |
+| `--p-shadow-button-primary-success-hover` | Success button hover shadow |
+| `--p-shadow-button-primary-success-inset` | Success button pressed shadow |
+| `--p-shadow-border-inset` | Inset border shadow (focus rings) |
+
+```css
+/* Custom elevated card */
+.elevated-card {
+  box-shadow: var(--p-shadow-200);
+  background: var(--p-color-bg-surface);
+  border-radius: var(--p-border-radius-200);
+  padding: var(--p-space-400);
+}
+
+/* Floating action panel */
+.floating-panel {
+  box-shadow: var(--p-shadow-400);
+  background: var(--p-color-bg-surface);
+  border-radius: var(--p-border-radius-300);
+  padding: var(--p-space-400);
+}
+```
+
+#### Shadow Hierarchy
+
+```
+Level 0: --p-shadow-0      → Flat element (no elevation)
+Level 1: --p-shadow-100    → Cards, sections (resting state)
+Level 2: --p-shadow-200    → Dropdowns, popovers, tooltips
+Level 3: --p-shadow-300    → Modals, dialogs
+Level 4: --p-shadow-400    → Full-screen overlays
+Level 5: --p-shadow-500    → Emergency/system-level overlays
+```
+
+---
+
+### 6. Motion Tokens — `--p-motion-*`
+
+#### Duration
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-motion-duration-0` | 0ms | Instant (no animation) |
+| `--p-motion-duration-50` | 50ms | Micro-interactions — focus rings |
+| `--p-motion-duration-100` | 100ms | Quick state changes — hover |
+| `--p-motion-duration-150` | 150ms | Button presses, toggles |
+| `--p-motion-duration-200` | 200ms | Standard transitions — color, opacity |
+| `--p-motion-duration-250` | 250ms | Panel reveals, expanding sections |
+| `--p-motion-duration-300` | 300ms | Modals, popovers appearing |
+| `--p-motion-duration-350` | 350ms | Complex transitions |
+| `--p-motion-duration-400` | 400ms | Page-level transitions |
+| `--p-motion-duration-500` | 500ms | Elaborate animations |
+| `--p-motion-duration-5000` | 5000ms | Toast auto-dismiss |
+
+#### Easing
+
+| Token | Use Case |
+|---|---|
+| `--p-motion-ease` | Standard ease (most transitions) |
+| `--p-motion-ease-in` | Elements entering — fade in, slide in |
+| `--p-motion-ease-out` | Elements exiting — fade out, slide out |
+| `--p-motion-ease-in-out` | Elements moving — slide, reposition |
+| `--p-motion-linear` | Constant-speed — progress bars, spinners |
+
+#### Keyframes
+
+| Token | Use Case |
+|---|---|
+| `--p-motion-keyframes-bounce` | Attention-drawing bounce |
+| `--p-motion-keyframes-fade-in` | Fade in animation |
+| `--p-motion-keyframes-pulse` | Pulse/breathing animation |
+| `--p-motion-keyframes-spin` | Rotation animation (spinners) |
+| `--p-motion-keyframes-appear-above` | Slide in from above |
+| `--p-motion-keyframes-appear-below` | Slide in from below |
+
+```css
+/* Smooth hover transition */
+.interactive-element {
+  transition: background-color var(--p-motion-duration-200) var(--p-motion-ease),
+              box-shadow var(--p-motion-duration-200) var(--p-motion-ease);
+}
+.interactive-element:hover {
+  background-color: var(--p-color-bg-surface-hover);
+  box-shadow: var(--p-shadow-200);
+}
+
+/* Fade-in animation */
+.fade-in {
+  animation: var(--p-motion-keyframes-fade-in) var(--p-motion-duration-300) var(--p-motion-ease-in);
+}
+
+/* Slide-down reveal */
+.slide-down {
+  animation: var(--p-motion-keyframes-appear-above) var(--p-motion-duration-250) var(--p-motion-ease-out);
+}
+```
+
+---
+
+### 7. Breakpoint Tokens — `--p-breakpoints-*`
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-breakpoints-xs` | 0px | Mobile (default) |
+| `--p-breakpoints-sm` | 490px | Small tablets, large phones |
+| `--p-breakpoints-md` | 768px | Tablets |
+| `--p-breakpoints-lg` | 1040px | Desktop |
+| `--p-breakpoints-xl` | 1440px | Large desktop |
+
+```css
+/* Responsive layout using breakpoint tokens */
+@media (min-width: 768px) {
+  .responsive-grid {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: var(--p-space-400);
+  }
+}
+
+@media (max-width: 767px) {
+  .responsive-grid {
+    display: flex;
+    flex-direction: column;
+    gap: var(--p-space-400);
+  }
+}
+```
+
+---
+
+### 8. Z-Index Tokens — `--p-z-index-*`
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-z-index-1` | 100 | Sticky headers, positioning context |
+| `--p-z-index-2` | 400 | Dropdowns, popovers |
+| `--p-z-index-3` | 510 | Navigation overlays |
+| `--p-z-index-4` | 512 | Modals |
+| `--p-z-index-5` | 513 | Toast notifications |
+| `--p-z-index-6` | 514 | Critical overlays |
+| `--p-z-index-7` | 515 | System-level overlays |
+| `--p-z-index-8` | 516 | Development overlays |
+| `--p-z-index-9` | 517 | Debug overlays |
+| `--p-z-index-10` | 518 | Absolute highest priority |
+| `--p-z-index-11` | 519 | Reserved — NEVER use |
+| `--p-z-index-12` | 520 | Reserved — NEVER use |
+
+```css
+/* Sticky header */
+.sticky-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--p-z-index-1);
+  background: var(--p-color-bg-surface);
+}
+
+/* Custom dropdown */
+.dropdown-overlay {
+  z-index: var(--p-z-index-2);
+}
+```
+
+---
+
+### 9. Height and Width Tokens — `--p-height-*` / `--p-width-*`
+
+| Token | Value | Use Case |
+|---|---|---|
+| `--p-height-0` | 0px | Collapsed state |
+| `--p-height-100` | 4px | Progress bar track |
+| `--p-height-200` | 8px | Small indicator |
+| `--p-height-300` | 12px | Medium indicator |
+| `--p-height-400` | 16px | Standard component |
+| `--p-height-500` | 20px | Large component |
+| `--p-height-600` | 24px | Extra-large component |
+| `--p-height-700` | 28px | Small input |
+| `--p-height-800` | 32px | Standard input |
+| `--p-height-900` | 36px | Large input |
+| `--p-height-1000` | 40px | Extra-large input |
+| `--p-height-1200` | 48px | Button/toolbar height |
+| `--p-width-0` | 0px | Collapsed state |
+| `--p-width-025` | 1px | Hairline border |
+| `--p-width-050` | 2px | Thin indicator |
+| `--p-width-100` | 4px | Dot indicator |
+| `--p-width-150` | 6px | Small indicator |
+| `--p-width-200` | 8px | Medium indicator |
+
+---
+
+### 10. Text Decoration Tokens — `--p-text-*`
+
+| Token | Use Case |
+|---|---|
+| `--p-text-heading-xl` | Shorthand for extra-large heading styles |
+| `--p-text-heading-lg` | Shorthand for large heading styles |
+| `--p-text-heading-md` | Shorthand for medium heading styles |
+| `--p-text-heading-sm` | Shorthand for small heading styles |
+| `--p-text-heading-xs` | Shorthand for extra-small heading styles |
+| `--p-text-body-lg` | Shorthand for large body text |
+| `--p-text-body-md` | Shorthand for medium body text |
+| `--p-text-body-sm` | Shorthand for small body text |
+| `--p-text-body-xs` | Shorthand for extra-small body text |
+
+These are CSS shorthand tokens that set `font-size`, `font-weight`, `line-height`, and `letter-spacing` in one declaration:
+
+```css
+/* Using text shorthand tokens */
+.heading {
+  font: var(--p-text-heading-lg);
+  color: var(--p-color-text);
+}
+
+.body-text {
+  font: var(--p-text-body-md);
+  color: var(--p-color-text);
+}
+
+.caption {
+  font: var(--p-text-body-sm);
+  color: var(--p-color-text-secondary);
+}
+```
+
+---
+
+## Building Custom UI with Tokens
+
+When Polaris web components do not cover your exact use case, you MAY build custom UI elements — but ONLY with Polaris tokens. Here are production-ready patterns:
+
+### Custom Stat Card
+
+```css
+.stat-card {
+  background: var(--p-color-bg-surface);
+  border: var(--p-border-width-025) solid var(--p-color-border);
+  border-radius: var(--p-border-radius-200);
+  padding: var(--p-space-400);
+  box-shadow: var(--p-shadow-100);
+  transition: box-shadow var(--p-motion-duration-200) var(--p-motion-ease),
+              border-color var(--p-motion-duration-200) var(--p-motion-ease);
+}
+
+.stat-card:hover {
+  box-shadow: var(--p-shadow-200);
+  border-color: var(--p-color-border-hover);
+}
+
+.stat-card__label {
+  font: var(--p-text-body-sm);
+  color: var(--p-color-text-secondary);
+  margin-bottom: var(--p-space-100);
+}
+
+.stat-card__value {
+  font: var(--p-text-heading-lg);
+  color: var(--p-color-text);
+}
+
+.stat-card__trend {
+  font: var(--p-text-body-sm);
+  margin-top: var(--p-space-200);
+}
+
+.stat-card__trend--up {
+  color: var(--p-color-text-success);
+}
+
+.stat-card__trend--down {
+  color: var(--p-color-text-critical);
+}
+```
+
+```jsx
+<div className="stat-card">
+  <div className="stat-card__label">Total Revenue</div>
+  <div className="stat-card__value">$12,450.00</div>
+  <div className="stat-card__trend stat-card__trend--up">
+    <s-icon type="arrow-up" size="small" tone="success"></s-icon>
+    12.5% vs last month
+  </div>
+</div>
+```
+
+### Custom Status Timeline
+
+```css
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--p-space-0);
+  padding: var(--p-space-400);
+}
+
+.timeline__item {
+  display: flex;
+  gap: var(--p-space-300);
+  padding-bottom: var(--p-space-400);
+  position: relative;
+}
+
+.timeline__item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 24px;
+  bottom: 0;
+  width: var(--p-border-width-025);
+  background: var(--p-color-border-secondary);
+}
+
+.timeline__marker {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--p-border-radius-full);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.timeline__marker--complete {
+  background: var(--p-color-bg-fill-success);
+}
+
+.timeline__marker--current {
+  background: var(--p-color-bg-fill-info);
+}
+
+.timeline__marker--pending {
+  background: var(--p-color-bg-surface-secondary);
+  border: var(--p-border-width-025) solid var(--p-color-border);
+}
+
+.timeline__content {
+  flex: 1;
+}
+
+.timeline__title {
+  font: var(--p-text-body-md);
+  font-weight: var(--p-font-weight-semibold);
+  color: var(--p-color-text);
+}
+
+.timeline__time {
+  font: var(--p-text-body-sm);
+  color: var(--p-color-text-secondary);
+  margin-top: var(--p-space-050);
+}
+```
+
+### Custom Progress Bar
+
+```css
+.progress-bar {
+  height: var(--p-height-200);
+  background: var(--p-color-bg-surface-secondary);
+  border-radius: var(--p-border-radius-full);
+  overflow: hidden;
+}
+
+.progress-bar__fill {
+  height: 100%;
+  border-radius: var(--p-border-radius-full);
+  transition: width var(--p-motion-duration-300) var(--p-motion-ease-out);
+}
+
+.progress-bar__fill--success {
+  background: var(--p-color-bg-fill-success);
+}
+
+.progress-bar__fill--warning {
+  background: var(--p-color-bg-fill-warning);
+}
+
+.progress-bar__fill--critical {
+  background: var(--p-color-bg-fill-critical);
+}
+
+.progress-bar__fill--brand {
+  background: var(--p-color-bg-fill-brand);
+}
+```
+
+```jsx
+<div className="progress-bar">
+  <div
+    className="progress-bar__fill progress-bar__fill--brand"
+    style={{ width: "72%" }}
+  />
+</div>
+```
+
+### Custom Interactive List Item
+
+```css
+.list-item {
+  display: flex;
+  align-items: center;
+  gap: var(--p-space-300);
+  padding: var(--p-space-300) var(--p-space-400);
+  background: var(--p-color-bg-surface);
+  border-bottom: var(--p-border-width-025) solid var(--p-color-border-secondary);
+  cursor: pointer;
+  transition: background-color var(--p-motion-duration-100) var(--p-motion-ease);
+}
+
+.list-item:hover {
+  background: var(--p-color-bg-surface-hover);
+}
+
+.list-item:active {
+  background: var(--p-color-bg-surface-active);
+}
+
+.list-item:last-child {
+  border-bottom: none;
+}
+
+.list-item__avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--p-border-radius-full);
+  background: var(--p-color-bg-fill-secondary);
+  flex-shrink: 0;
+}
+
+.list-item__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.list-item__name {
+  font: var(--p-text-body-md);
+  font-weight: var(--p-font-weight-semibold);
+  color: var(--p-color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-item__meta {
+  font: var(--p-text-body-sm);
+  color: var(--p-color-text-secondary);
+}
+```
+
+---
+
+## v11 Migration Rules
+
+v11 introduced breaking changes to border and color tokens. These are the mandatory corrections:
+
+| Deprecated (pre-v11) | Replacement (v11+) |
+|---|---|
+| `--p-border-divider` | `var(--p-border-width-025) solid var(--p-color-border)` |
+| `--p-border-subdued` | `var(--p-border-width-025) solid var(--p-color-border-secondary)` |
+| `--p-surface` | `--p-color-bg-surface` |
+| `--p-surface-hovered` | `--p-color-bg-surface-hover` |
+| `--p-surface-pressed` | `--p-color-bg-surface-active` |
+| `--p-surface-disabled` | `--p-color-bg-surface-disabled` |
+| `--p-surface-subdued` | `--p-color-bg-surface-secondary` |
+| `--p-text` | `--p-color-text` |
+| `--p-text-subdued` | `--p-color-text-secondary` |
+| `--p-text-disabled` | `--p-color-text-disabled` |
+| `--p-interactive` | `--p-color-text-link` |
+| `--p-interactive-hovered` | `--p-color-text-link-hover` |
+| `--p-action-primary` | `--p-color-bg-fill-brand` |
+| `--p-action-primary-hovered` | `--p-color-bg-fill-brand-hover` |
+| `--p-border` | `--p-color-border` |
+| `--p-border-hovered` | `--p-color-border-hover` |
+| `--p-icon` | `--p-color-icon` |
+| `--p-icon-subdued` | `--p-color-icon-secondary` |
+
+**Run the migrator to catch any remaining deprecated tokens:**
+
+```bash
+npx @shopify/polaris-migrator v11-styles-replace-custom-property-border <path>
+npx @shopify/polaris-migrator v11-styles-replace-custom-property-color <path>
+```
+
+---
+
+## Anti-Patterns
+
+```
+❌ Hard-coded hex/rgb colors                → Use --p-color-* tokens
+❌ Hard-coded pixel spacing                 → Use --p-space-* tokens
+❌ Custom font-family declarations          → Use --p-font-family-* tokens
+❌ Hard-coded box-shadow values             → Use --p-shadow-* tokens
+❌ Hard-coded border-radius values          → Use --p-border-radius-* tokens
+❌ Hard-coded transition timing             → Use --p-motion-duration-* + --p-motion-ease-*
+❌ Hard-coded z-index numbers               → Use --p-z-index-* tokens
+❌ Deprecated pre-v11 token names           → Run polaris-migrator and use v11+ tokens
+❌ Using !important on any Polaris property  → NEVER override Polaris with !important
+❌ Mixing tokens with hard-coded values      → ALL or NOTHING — every value must be a token
+❌ Custom media query breakpoints            → Use --p-breakpoints-* values
+❌ Manual dark mode overrides                → Tokens handle dark mode automatically
+```
+
+---
+
+## Enforcement Checklist
+
+Every CSS file MUST pass this checklist:
+
+```
+COLOR
+  ☐ Zero hard-coded hex, rgb, rgba, or hsl values
+  ☐ All colors use --p-color-* tokens
+  ☐ State colors (hover, active, disabled) use appropriate state tokens
+  ☐ Semantic colors (success, warning, critical) use tone tokens
+
+SPACING
+  ☐ Zero hard-coded px/rem/em for padding, margin, or gap
+  ☐ All spacing uses --p-space-* tokens
+  ☐ Card gaps use --p-space-400
+  ☐ Form field gaps use --p-space-300
+
+TYPOGRAPHY
+  ☐ Font family uses --p-font-family-* tokens
+  ☐ Font size uses --p-font-size-* tokens or --p-text-* shorthand
+  ☐ Font weight uses --p-font-weight-* tokens
+  ☐ Line height uses --p-font-line-height-* tokens
+
+BORDERS
+  ☐ Border widths use --p-border-width-* tokens
+  ☐ Border radii use --p-border-radius-* tokens
+  ☐ Border colors use --p-color-border-* tokens
+  ☐ Zero deprecated composite border tokens (pre-v11)
+
+SHADOWS
+  ☐ Box shadows use --p-shadow-* tokens
+  ☐ Shadow hierarchy matches element elevation
+
+MOTION
+  ☐ Transition durations use --p-motion-duration-* tokens
+  ☐ Transition easing uses --p-motion-ease-* tokens
+  ☐ Animations use --p-motion-keyframes-* tokens
+
+LAYOUT
+  ☐ Z-index values use --p-z-index-* tokens
+  ☐ Breakpoints use --p-breakpoints-* values
+
+GENERAL
+  ☐ Zero !important declarations on token values
+  ☐ Zero deprecated pre-v11 token names
+  ☐ Zero mixed hard-coded + token values in same property
+```

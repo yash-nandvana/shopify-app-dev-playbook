@@ -1,0 +1,698 @@
+---
+description: Polaris Accessibility Guide — Strict enforcement rules for WCAG 2.1 AA compliance in Shopify embedded apps using Polaris web components and React Router v7 framework mode (JavaScript only).
+globs: ["app/routes/**/*.jsx", "app/components/**/*.jsx"]
+alwaysApply: false
+---
+
+# Polaris Accessibility Guide
+
+## Governing Principle
+
+Every Shopify embedded app MUST meet WCAG 2.1 Level AA. Polaris web components provide built-in accessibility — semantic HTML, ARIA attributes, keyboard navigation, focus management, and color contrast. Your job is to NOT break what Polaris gives you for free.
+
+**Accessibility failures are production blockers. No exceptions. No "we'll fix it later."**
+
+---
+
+## What Polaris Provides Automatically
+
+Polaris web components handle the following WITHOUT any developer intervention:
+
+| Feature | How Polaris Handles It |
+|---|---|
+| Semantic HTML | Components render correct elements (button, input, select, etc.) |
+| ARIA attributes | Roles, states, and properties are applied to rendered DOM |
+| Keyboard navigation | Tab order, Enter/Space activation, arrow key navigation built in |
+| Focus management | Modals trap focus; closing returns focus to trigger element |
+| Color contrast | All component colors meet AA contrast ratios |
+| Error announcement | `error` prop values are announced to screen readers automatically |
+| Label association | `label` prop creates programmatic label-input association |
+
+**Your responsibility: provide the required props. Polaris does the rest.**
+
+---
+
+## Mandatory Accessibility Properties
+
+### Form Fields — Every Input MUST Have a Label
+
+Every form component (`s-text-field`, `s-select`, `s-checkbox`, `s-email-field`, `s-number-field`, `s-password-field`, `s-url-field`, `s-text-area`, `s-date-field`, `s-color-field`, `s-money-field`, `s-search-field`, `s-switch`, `s-choice-list`, `s-drop-zone`) MUST have a `label` prop.
+
+```jsx
+// ✅ CORRECT — label provided
+<s-text-field label="Product title" name="title"></s-text-field>
+<s-select label="Status" name="status">
+  <s-option value="active">Active</s-option>
+  <s-option value="draft">Draft</s-option>
+</s-select>
+<s-checkbox label="Published" name="published"></s-checkbox>
+<s-email-field label="Contact email" name="email"></s-email-field>
+<s-search-field label="Search products" name="q" placeholder="Search..."></s-search-field>
+
+// ❌ NEVER — missing label (Polaris logs a console warning for this)
+// <s-text-field name="title" placeholder="Enter title"></s-text-field>
+// <s-select name="status"><s-option value="active">Active</s-option></s-select>
+```
+
+| Rule | Rationale |
+|---|---|
+| EVERY form component MUST have a `label` prop | No label = invisible to screen readers = WCAG 1.3.1 failure |
+| Placeholder is NOT a label replacement | Placeholders disappear on focus and are not reliably read by all assistive tech |
+| Labels MUST be descriptive and unique within the form | "Name" is ambiguous — use "First name", "Product name", "Company name" |
+| Polaris logs console warnings for missing labels | Monitor console during development — treat warnings as errors |
+
+---
+
+### Visually Hidden Labels — `labelAccessibilityVisibility`
+
+When the visual context makes a label redundant (e.g., a search field with a magnifying glass icon), you MAY visually hide the label while keeping it accessible.
+
+```jsx
+// ✅ CORRECT — label hidden visually, still announced by screen readers
+<s-search-field
+  label="Search products"
+  label-accessibility-visibility="exclusive"
+  placeholder="Search..."
+></s-search-field>
+
+// ✅ CORRECT — label visible to all users (default)
+<s-text-field
+  label="Product title"
+  label-accessibility-visibility="visible"
+></s-text-field>
+```
+
+| Value | Behavior |
+|---|---|
+| `"visible"` | Default — label is shown to all users |
+| `"exclusive"` | Label is visually hidden but announced by screen readers |
+
+| Rule | Rationale |
+|---|---|
+| `"exclusive"` MUST only be used when surrounding context makes the label redundant | If there is any ambiguity, keep the label visible |
+| NEVER remove labels entirely — use `"exclusive"` instead | Removing the label prop fails WCAG; `"exclusive"` preserves accessibility |
+| Search fields in filter bars MAY use `"exclusive"` | The search icon and placeholder provide sufficient visual context |
+| Form fields in labeled sections MUST keep labels `"visible"` | Section headings do not substitute for individual field labels |
+
+---
+
+### Accessibility Roles — `accessibilityRole`
+
+Override the default semantic role of a component when standard semantics do not match the actual purpose.
+
+```jsx
+// Heading used as a decorative element (not part of document outline)
+<s-heading accessibilityRole="presentation">
+  Sale Banner
+</s-heading>
+
+// Heading with its default role (part of document outline) — no override needed
+<s-heading>Order Details</s-heading>
+```
+
+| Value | Effect |
+|---|---|
+| `"heading"` | Default for `<s-heading>` — included in document outline |
+| `"presentation"` | Removes semantic meaning — treated as decorative |
+| `"none"` | Completely hidden from assistive technologies |
+
+| Rule | Rationale |
+|---|---|
+| NEVER use `accessibilityRole="none"` on interactive elements | Removing semantics from buttons/links breaks keyboard interaction |
+| Use `"presentation"` ONLY for genuinely decorative content | If content conveys meaning, it MUST retain its semantic role |
+| Leave the default role unless you have a specific reason to change it | Polaris assigns correct roles automatically |
+
+---
+
+### Accessibility Visibility — `accessibilityVisibility`
+
+Controls whether an element is visible to sighted users, screen readers, or both.
+
+```jsx
+// Visible to all users (default)
+<s-text accessibilityVisibility="visible">Product count: 42</s-text>
+
+// Visible on screen but hidden from screen readers (decorative)
+<s-text accessibilityVisibility="hidden">✨</s-text>
+
+// Hidden visually but announced by screen readers (screen-reader-only)
+<s-text accessibilityVisibility="exclusive">
+  This product has 3 variants available
+</s-text>
+```
+
+| Value | Visible on Screen? | Announced by Screen Reader? | Use Case |
+|---|---|---|---|
+| `"visible"` | YES | YES | Default — all meaningful content |
+| `"hidden"` | YES | NO | Decorative elements (emojis, visual separators) |
+| `"exclusive"` | NO | YES | Screen-reader-only context (skip links, extra descriptions) |
+
+| Rule | Rationale |
+|---|---|
+| NEVER hide meaningful content from screen readers | Information visible to sighted users MUST be available to assistive tech |
+| Decorative icons and text MUST use `"hidden"` | Prevents screen readers from announcing non-meaningful content |
+| Use `"exclusive"` for additional context that sighted users infer visually | Screen reader users may need explicit descriptions that visual layout implies |
+
+---
+
+### Accessibility Labels — `accessibilityLabel`
+
+Provides additional context to screen readers beyond what is visually displayed.
+
+```jsx
+// Section with heading that needs more context for screen readers
+<s-section
+  heading="Payment summary"
+  accessibilityLabel="Order payment breakdown and totals"
+>
+  <s-stack gap="base">
+    <s-paragraph>Subtotal: $42.99</s-paragraph>
+    <s-paragraph>Tax: $5.59</s-paragraph>
+    <s-paragraph>Total: $49.99</s-paragraph>
+  </s-stack>
+</s-section>
+
+// Icon-only button — MUST have accessibilityLabel
+<s-button icon="delete" accessibilityLabel="Delete product"></s-button>
+
+// Menu trigger — MUST have accessibilityLabel
+<s-button
+  icon="menu-vertical"
+  command-for="row-actions"
+  accessibilityLabel="More actions for this product"
+></s-button>
+```
+
+| Rule | Rationale |
+|---|---|
+| Icon-only buttons MUST have `accessibilityLabel` | Without visible text, screen readers announce nothing meaningful |
+| `accessibilityLabel` MUST describe the action, not the icon | "Delete product" NOT "trash icon" |
+| Sections with ambiguous headings SHOULD have `accessibilityLabel` | Provides full context (e.g., "Order payment breakdown" vs "Summary") |
+| NEVER duplicate visible text in `accessibilityLabel` | Screen readers would announce the same text twice |
+
+---
+
+## Heading Hierarchy
+
+### Automatic Heading Levels via Section Nesting
+
+Polaris automatically assigns heading levels (h2, h3, h4) based on `<s-section>` nesting depth. You MUST NOT manually set heading levels.
+
+```jsx
+// ✅ CORRECT — Polaris assigns levels automatically
+<s-section heading="Order details">        {/* Renders as h2 */}
+  <s-paragraph>Order #1234</s-paragraph>
+
+  <s-section heading="Customer">           {/* Renders as h3 */}
+    <s-text-field label="Name" value="Jane Smith"></s-text-field>
+
+    <s-section heading="Billing address">  {/* Renders as h4 */}
+      <s-text-field label="Street" value="123 Main St"></s-text-field>
+      <s-text-field label="City" value="Toronto"></s-text-field>
+    </s-section>
+  </s-section>
+</s-section>
+
+// Using s-heading directly inside sections
+<s-section>
+  <s-heading>Order information</s-heading>    {/* Renders as h2 */}
+  <s-section>
+    <s-heading>Shipping details</s-heading>   {/* Renders as h3 */}
+    <s-section>
+      <s-heading>Tracking updates</s-heading> {/* Renders as h4 */}
+    </s-section>
+  </s-section>
+</s-section>
+```
+
+### Heading Rules
+
+| Rule | Rationale |
+|---|---|
+| NEVER use raw `<h1>` through `<h6>` tags | Polaris manages heading levels via nesting — raw tags break the hierarchy |
+| Use `<s-heading>` or the `heading` prop on `<s-section>` | These integrate with Polaris auto-leveling |
+| Limit nesting to 3 levels maximum | h2 → h3 → h4 — deeper nesting creates overly complex structures |
+| Headings MUST be specific and descriptive | "Customer Contact Information" NOT "Details" |
+| NEVER skip heading levels (h2 → h4) | Skipping levels violates WCAG 1.3.1 and confuses screen reader navigation |
+| Heading text MUST be concise | Headings do not truncate — long headings break layouts on small screens |
+
+---
+
+## Form Error Handling — Accessible Validation
+
+### Field-Level Errors
+
+The `error` prop on form components automatically:
+- Applies error styling (red border, error icon)
+- Announces the error message to screen readers
+- Associates the error message with the field via ARIA
+
+```jsx
+// Error from server-side validation via actionData
+<s-text-field
+  label="Product title"
+  name="title"
+  value={title}
+  error={actionData?.errors?.title}
+></s-text-field>
+
+<s-number-field
+  label="Price"
+  name="price"
+  value={price}
+  error={actionData?.errors?.price}
+></s-number-field>
+
+<s-select
+  label="Status"
+  name="status"
+  value={status}
+  error={actionData?.errors?.status}
+>
+  <s-option value="active">Active</s-option>
+  <s-option value="draft">Draft</s-option>
+</s-select>
+```
+
+### Page-Level Error Banner
+
+For general form submission errors, use `<s-banner tone="critical">` above all form content.
+
+```jsx
+{actionData?.errors && Object.keys(actionData.errors).length > 0 && (
+  <s-banner tone="critical">
+    <span slot="title">Unable to save product</span>
+    Please fix the errors below and try again.
+  </s-banner>
+)}
+```
+
+### Error Handling Rules
+
+| Rule | Rationale |
+|---|---|
+| Field errors MUST use the `error` prop on the component | Polaris handles ARIA association and announcement automatically |
+| NEVER render error text as a separate `<s-text>` below the field | This breaks programmatic association — screen readers won't link error to field |
+| Error banners MUST render above form content | Users MUST see the error without scrolling |
+| Error text MUST describe the problem AND how to fix it | "Title is required" NOT "Error" |
+| After submission error, focus MUST move to the first field with an error | Polaris handles field-level focus; banner focus is your responsibility |
+
+---
+
+## Required and Disabled Fields
+
+### Required Fields
+
+```jsx
+// required prop adds visual indicator AND semantic meaning
+<s-text-field
+  label="Product title"
+  name="title"
+  required
+></s-text-field>
+```
+
+| Rule | Rationale |
+|---|---|
+| Use the `required` prop — NEVER add asterisks manually | Polaris handles the visual indicator AND `aria-required` |
+| `required` does NOT validate automatically | You MUST validate in the server-side `action` and use the `error` prop |
+
+### Disabled Fields
+
+```jsx
+<s-text-field
+  label="SKU"
+  name="sku"
+  value={product.sku}
+  disabled
+></s-text-field>
+```
+
+### Read-Only Fields
+
+```jsx
+// Read-only: focusable, content announced, not editable
+<s-text-field
+  label="Order ID"
+  name="orderId"
+  value={order.id}
+  readOnly
+></s-text-field>
+```
+
+| Rule | Rationale |
+|---|---|
+| Use `disabled` for fields the user cannot interact with | Prevents focus and interaction |
+| Use `readOnly` for display-only values that should remain focusable | Read-only fields are announced by screen readers; disabled fields may be skipped |
+| NEVER use `disabled` as a styling mechanism | If the field will become editable, use `readOnly` until it's editable |
+
+---
+
+## Supplementary Text — `details` Prop
+
+Provides additional context below form elements, announced by screen readers.
+
+```jsx
+<s-checkbox
+  label="Enable automatic fulfillment"
+  name="autoFulfill"
+  details="Orders will be marked as fulfilled immediately after payment is captured."
+></s-checkbox>
+
+<s-text-field
+  label="Custom domain"
+  name="domain"
+  placeholder="shop.example.com"
+  details="Enter your domain without https:// prefix."
+></s-text-field>
+```
+
+| Rule | Rationale |
+|---|---|
+| Use `details` for instructions or explanations — NEVER for error messages | `details` is always visible; `error` appears conditionally |
+| Details text MUST be concise — one sentence maximum | Long descriptions below fields create visual clutter |
+| NEVER duplicate the label in details | Redundant information wastes screen reader time |
+
+---
+
+## Keyboard Navigation
+
+### What Polaris Handles
+
+| Component | Keyboard Behavior |
+|---|---|
+| `<s-button>` | Tab to focus, Enter/Space to activate |
+| `<s-link>` | Tab to focus, Enter to navigate |
+| `<s-text-field>` | Tab to focus, type to input |
+| `<s-select>` | Tab to focus, arrow keys to change option |
+| `<s-checkbox>` | Tab to focus, Space to toggle |
+| `<s-switch>` | Tab to focus, Space to toggle |
+| `<s-choice-list>` | Tab to focus group, arrow keys to move between choices |
+| `<s-modal>` | Focus trap on open, Escape to close, focus returns to trigger on close |
+| `<s-tabs>` / `<s-tab>` | Tab to focus tab list, arrow keys to move between tabs |
+| `<s-popover>` | Escape to dismiss, focus returns to trigger |
+
+### Your Responsibilities
+
+```jsx
+// ✅ CORRECT — using Polaris components (keyboard support built in)
+<s-button onClick={handleSave}>Save</s-button>
+<s-link href="/products">Back to products</s-link>
+
+// ❌ NEVER — custom interactive elements without keyboard support
+// <div onClick={handleSave} style="cursor: pointer">Save</div>
+// <span onClick={handleNav}>Back to products</span>
+```
+
+### Keyboard Navigation Rules
+
+| Rule | Rationale |
+|---|---|
+| NEVER make `<div>` or `<span>` interactive with onClick | These elements have no keyboard semantics — Tab won't reach them |
+| Use `<s-button>` for actions, `<s-link>` for navigation | Built-in keyboard support — no custom handlers needed |
+| Use `<s-clickable>` as a last resort for custom interactive areas | It provides basic keyboard support, but use standard controls when possible |
+| NEVER override or suppress browser focus styles | Focus visibility is a WCAG 2.4.7 requirement |
+| Tab order MUST follow visual reading order | NEVER use `tabindex` values greater than 0 |
+| `tabindex="-1"` is acceptable for programmatic focus | Use for focus management after form submission errors |
+
+---
+
+## Modal Accessibility
+
+Polaris `<s-modal>` handles focus trapping automatically but you MUST follow these rules:
+
+```jsx
+import { useState, useRef, useCallback } from "react";
+import { useSubmit } from "react-router";
+
+const [isModalOpen, setModalOpen] = useState(false);
+const modalRef = useRef(null);
+const submit = useSubmit();
+
+const handleConfirm = useCallback(() => {
+  const formData = new FormData();
+  formData.set("intent", "delete");
+  submit(formData, { method: "post" });
+  modalRef.current?.hideOverlay();
+  setModalOpen(false);
+}, [submit]);
+
+// Modal — Polaris handles focus trap and return automatically
+{isModalOpen && (
+  <s-modal ref={modalRef} open>
+    <span slot="title">Delete product?</span>
+    <s-text>
+      This will permanently delete <strong>{product.title}</strong>.
+      This action cannot be undone.
+    </s-text>
+    <s-button
+      slot="primary-action"
+      variant="primary"
+      tone="critical"
+      onClick={handleConfirm}
+    >
+      Delete
+    </s-button>
+    <s-button
+      slot="secondary-action"
+      onClick={() => {
+        modalRef.current?.hideOverlay();
+        setModalOpen(false);
+      }}
+    >
+      Cancel
+    </s-button>
+  </s-modal>
+)}
+```
+
+### Modal Accessibility Rules
+
+| Rule | Rationale |
+|---|---|
+| Modals MUST have a `<span slot="title">` | Screen readers announce the modal title on open |
+| Modals MUST have both primary and secondary action slots | Users MUST always be able to dismiss via UI (not just Escape) |
+| Destructive modal primary action MUST have `tone="critical"` | Visual and semantic distinction for destructive actions |
+| Modal content MUST describe what will happen | "Delete Product X — this cannot be undone" NOT "Are you sure?" |
+| NEVER render more than one modal at a time | Multiple focus traps conflict — only one modal can properly trap focus |
+| NEVER implement custom focus trapping | Polaris handles this — custom traps conflict with built-in behavior |
+
+---
+
+## Color and Contrast
+
+### What Polaris Guarantees
+
+- All component colors meet WCAG AA contrast ratio (4.5:1 for text, 3:1 for large text and UI components)
+- Tone colors (success, warning, critical) are designed to be distinguishable
+
+### Your Responsibilities
+
+| Rule | Rationale |
+|---|---|
+| NEVER override component colors with custom CSS | Custom colors may fail contrast requirements |
+| NEVER use color as the ONLY means of conveying information | Color-blind users cannot distinguish tones — always pair with text or icons |
+| Status indicators MUST use icon + text + tone together | Triple redundancy: visual shape, text label, color |
+| Custom background colors on `<s-box>` MUST maintain contrast | `background="subdued"` is safe; custom CSS backgrounds are NOT guaranteed |
+
+### Status Indicator Pattern — Accessible
+
+```jsx
+// ✅ CORRECT — icon + text + tone (triple redundancy)
+<s-stack direction="inline" gap="200" align-items="center">
+  <s-icon type="check-circle" tone="success"></s-icon>
+  <s-text>Order fulfilled</s-text>
+</s-stack>
+
+// ✅ CORRECT — badge with icon (redundant via text + icon + color)
+<s-badge tone="critical" icon="alert-circle">Payment failed</s-badge>
+
+// ❌ NEVER — color only (inaccessible to color-blind users)
+// <s-icon type="circle" tone="success"></s-icon>  (no text, no context)
+```
+
+---
+
+## Tooltip and Popover Accessibility
+
+### Tooltips via `interestFor`
+
+```jsx
+// Connect an icon to a tooltip for additional context
+<s-stack direction="inline" gap="100" align-items="center">
+  <s-text>Processing fee</s-text>
+  <s-icon
+    type="info"
+    size="small"
+    color="subdued"
+    interestFor="fee-tooltip"
+  ></s-icon>
+  <s-tooltip id="fee-tooltip">
+    A 2.9% processing fee is applied to all credit card transactions.
+  </s-tooltip>
+</s-stack>
+```
+
+### Popover via Commands
+
+```jsx
+// Button opens a popover declaratively
+<s-button command-for="filter-popover" icon="filter">Filters</s-button>
+<s-popover id="filter-popover" inline-size="300px">
+  <s-box padding="base">
+    <s-stack gap="300">
+      <s-select label="Status" name="status">
+        <s-option value="active">Active</s-option>
+        <s-option value="draft">Draft</s-option>
+      </s-select>
+      <s-button variant="primary">Apply</s-button>
+    </s-stack>
+  </s-box>
+</s-popover>
+```
+
+### Tooltip and Popover Rules
+
+| Rule | Rationale |
+|---|---|
+| Tooltip triggers MUST use `interestFor` attribute | Programmatic connection ensures screen readers associate tooltip with trigger |
+| NEVER put critical information ONLY in tooltips | Tooltips are supplementary — primary information MUST be in the page content |
+| Popovers MUST be dismissable via Escape key | Polaris handles this automatically — NEVER suppress it |
+| Tooltip content MUST be concise — one sentence | Long tooltips obscure page content and are hard to read before they dismiss |
+
+---
+
+## Commands — Declarative Interactions
+
+Commands let you control components without JavaScript, maintaining accessibility automatically.
+
+```jsx
+// Toggle popover visibility
+<s-button command-for="details-popover">Show details</s-button>
+<s-popover id="details-popover">
+  <s-box padding="base"><s-text>Details content</s-text></s-box>
+</s-popover>
+
+// Copy to clipboard
+<s-button command="--copy" command-for="api-key">Copy API key</s-button>
+
+// Show/hide specific components
+<s-button command="--show" command-for="advanced-options">Show advanced</s-button>
+<s-button command="--hide" command-for="advanced-options">Hide advanced</s-button>
+<s-button command="--toggle" command-for="advanced-options">Toggle advanced</s-button>
+```
+
+| Command | Effect |
+|---|---|
+| `--auto` | Default — performs the most appropriate action for the target |
+| `--toggle` | Toggle target visibility |
+| `--show` | Show the target |
+| `--hide` | Hide the target |
+| `--copy` | Copy target to clipboard |
+
+| Rule | Rationale |
+|---|---|
+| Prefer commands over manual JavaScript for show/hide/toggle | Commands maintain proper ARIA states automatically |
+| `command-for` MUST reference a valid element ID | Invalid IDs produce silent failures |
+| The controlled element MUST be in the same DOM tree | Commands do not work across shadow DOM boundaries |
+
+---
+
+## Anti-Patterns — Accessibility Violations
+
+```
+❌ Form fields without label prop                       → WCAG 1.3.1 failure — always provide label
+❌ Placeholder text used instead of label               → Placeholders disappear on focus; not a label replacement
+❌ Interactive <div> or <span> with onClick              → No keyboard access; use s-button or s-link
+❌ Manually setting heading levels (h1, h2, h3 tags)    → Let Polaris manage via s-section nesting
+❌ Skipping heading levels (h2 → h4)                    → Breaks document outline for screen readers
+❌ Custom CSS overriding component colors               → May break AA contrast ratios
+❌ Color as the only status indicator                    → Invisible to color-blind users
+❌ Hiding labels by removing label prop                  → Use labelAccessibilityVisibility="exclusive" instead
+❌ Multiple modals open simultaneously                   → Focus trap conflicts; only one modal at a time
+❌ Custom focus trap implementation                      → Conflicts with Polaris built-in focus management
+❌ Using tabindex > 0                                    → Breaks natural tab order
+❌ Icon-only buttons without accessibilityLabel          → Screen readers announce nothing meaningful
+❌ Error messages as separate text below fields          → Use the error prop for ARIA association
+❌ Suppressing browser focus indicators                  → WCAG 2.4.7 failure
+❌ role="none" on interactive elements                   → Removes keyboard semantics
+```
+
+---
+
+## Testing Requirements
+
+### Automated Testing
+
+| Tool | What It Catches |
+|---|---|
+| Browser DevTools Console | Polaris logs warnings for missing labels and accessibility props |
+| axe-core / Lighthouse | WCAG violations, missing labels, contrast failures, missing alt text |
+| eslint-plugin-jsx-a11y | Missing labels, invalid roles, missing alt attributes at build time |
+
+### Manual Testing — Mandatory
+
+| Test | How to Perform |
+|---|---|
+| Keyboard-only navigation | Unplug mouse. Tab through entire page. Every interactive element MUST be reachable. Enter/Space MUST activate buttons. |
+| Screen reader walkthrough | Use NVDA (Windows) or VoiceOver (Mac). Navigate every form field, button, and heading. Labels MUST be announced. |
+| Focus visibility | Tab through the page. Every focused element MUST show a visible focus indicator. |
+| Zoom to 200% | Browser zoom to 200%. No content overlap, truncation, or scrollbar issues. |
+| Error state verification | Submit a form with invalid data. Verify screen reader announces each error. |
+| Modal focus trap | Open a modal. Tab repeatedly — focus MUST stay inside the modal. Press Escape — modal MUST close. |
+
+### Testing Rules
+
+| Rule | Rationale |
+|---|---|
+| Keyboard-only testing MUST be performed on every page | Catches interactive `<div>`, missing tab stops, focus traps |
+| Screen reader testing MUST be performed on all forms | Catches missing labels, broken error association, missing descriptions |
+| Console warnings MUST be zero before merging | Polaris warns about accessibility issues — treat warnings as errors |
+| Automated a11y testing MUST run in CI | Catches regressions before they reach production |
+
+---
+
+## Enforcement Checklist
+
+Every route component MUST pass this checklist:
+
+```
+LABELS
+  ☐ Every form field has a label prop
+  ☐ Labels are descriptive and unique within the form
+  ☐ labelAccessibilityVisibility="exclusive" used only where context is sufficient
+  ☐ Zero placeholder-only fields (no label)
+
+HEADINGS
+  ☐ All headings use s-heading or s-section heading prop
+  ☐ Zero raw <h1>–<h6> tags
+  ☐ No skipped heading levels
+  ☐ Maximum 3 levels of nesting
+
+INTERACTIVE ELEMENTS
+  ☐ Zero interactive <div> or <span> elements
+  ☐ All actions use s-button; all navigation uses s-link
+  ☐ Icon-only buttons have accessibilityLabel
+  ☐ Zero tabindex values greater than 0
+
+ERRORS
+  ☐ Field errors use the error prop on the component
+  ☐ Error banner renders above form content
+  ☐ Error text describes the problem AND how to fix it
+
+STATUS AND COLOR
+  ☐ Color is never the only means of conveying information
+  ☐ Status indicators use icon + text + tone
+  ☐ Zero custom CSS color overrides on Polaris components
+
+MODALS
+  ☐ Modal has title slot filled
+  ☐ Modal has both primary and secondary action slots
+  ☐ Maximum one modal rendered at a time
+
+TESTING
+  ☐ Keyboard-only navigation tested
+  ☐ Screen reader tested on all forms
+  ☐ Zero console accessibility warnings
+  ☐ Automated a11y testing passes
+```
