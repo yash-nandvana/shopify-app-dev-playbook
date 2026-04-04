@@ -1,0 +1,1585 @@
+---
+description: "Complete system for building production-grade Shopify Admin UI Extensions"
+globs: ["extensions/admin-ui/**/*.jsx", "extensions/admin-ui/**/*.js", "extensions/**/shopify.extension.toml"]
+alwaysApply: false
+---
+
+# Admin UI Extensions — Shopify Extension Architecture
+
+---
+
+## 1. Admin UI Extension Overview
+
+Admin UI Extensions are sandboxed UI components that inject into the Shopify Admin interface at defined extension points. They render inside Shopify's remote rendering pipeline — NOT as standalone applications.
+
+### What They Are
+
+- UI extensions that run inside the Shopify Admin at defined targets.
+- Built with Shopify's `<s-*>` web components — native elements that follow Shopify's design system, built with `remote-dom`.
+- Use Preact as the rendering runtime. Developers write JSX components using Preact's API.
+- Configured via `shopify.extension.toml`.
+- Scaffolded ALWAYS via Shopify CLI.
+
+### Runtime Model
+
+Developers write Preact-based JSX. Shopify's extension runtime handles the rendering pipeline:
+
+```
+Developer Code (Preact JSX)
+       │
+       ▼
+Extension Runtime (sandbox)
+       │
+       ▼
+remote-dom serialization
+       │
+       ▼
+Shopify Admin (host) renders <s-*> web components
+```
+
+The developer writes Preact components that return `<s-*>` web components. The runtime serializes these via `remote-dom` and Shopify renders the actual UI natively inside the Admin. Developers do NOT interact with `remote-dom` directly.
+
+### Where They Run
+
+- Inside the Shopify Admin at defined extension points (targets).
+- Within a sandboxed environment managed by Shopify.
+- On resource pages (products, orders, customers), index pages, and function configuration screens.
+
+### What They Are NOT
+
+- NOT full React applications. NOT embedded app pages.
+- NOT standalone SPAs. NOT equivalent to Polaris app UI.
+- NOT apps that have access to the full browser environment.
+
+### Platform Constraints
+
+| Capability | Status | Detail |
+|---|---|---|
+| Direct DOM access | RESTRICTED | Components render via `remote-dom`. Standard DOM APIs do not behave as expected. |
+| Custom CSS | NOT SUPPORTED | No stylesheets, no `style` attributes. All visual control is through `<s-*>` component props (padding, gap, tone, color, etc.). |
+| External UI libraries | NOT SUPPORTED | No React, no Material UI, no Chakra. ONLY `<s-*>` web components. |
+| Polaris React components | NOT SUPPORTED | Polaris (`@shopify/polaris`) does NOT work in extensions. |
+| Direct database access | NOT POSSIBLE | Extensions run client-side. Database operations go through your backend. |
+| npm packages | CONSTRAINED | Small, tree-shakeable utility libraries are permitted. Large libraries (lodash, moment, axios) will exceed the bundle limit. |
+| Bundle size | 64 KB MAX | Compiled bundle limit enforced at deployment. Exceeding blocks deployment. |
+| Persistent global state | NOT AVAILABLE | State resets on each extension mount. Persist through your backend. |
+
+---
+
+## 2. Extension Entry Point Model
+
+### 2.1 The Default Export Pattern
+
+Every Admin UI Extension module exports a default async function. This function is invoked by Shopify's runtime when the extension target activates.
+
+```jsx
+import { render } from "preact";
+
+export default async () => {
+  render(<Extension />, document.body);
+};
+```
+
+This is the canonical entry point pattern defined by Shopify. The function:
+
+1. Is called by the Shopify runtime when the target activates.
+2. Has access to the global `shopify` object for context, auth, and APIs.
+3. Calls `render()` from Preact to mount the component tree.
+
+### 2.2 Pre-Render Data Loading
+
+The async nature of the default export allows data fetching BEFORE the first render. This eliminates loading flicker for critical data.
+
+```jsx
+import { render } from "preact";
+
+export default async () => {
+  const productId = shopify.data.selected?.[0]?.id;
+
+  // Fetch data BEFORE render — no loading state needed for initial data
+  const { data: { product } } = await shopify.query(
+    `query GetProduct($id: ID!) {
+      product(id: $id) { title status totalInventory }
+    }`,
+    { variables: { id: productId } }
+  );
+
+  render(<ProductBlock product={product} />, document.body);
+};
+```
+
+### 2.3 Rendering Rules
+
+| Rule | Detail |
+|---|---|
+| ALWAYS use `render()` from `preact` | This is the only supported render method. |
+| ALWAYS render to `document.body` | The sandbox provides `document.body` as the mount target. |
+| NEVER use `ReactDOM.render`, `createRoot`, or `hydrateRoot` | These are NOT available in the extension runtime. |
+| MAY use Preact's `Component` class or hooks | Both functional and class components are supported. |
+| MUST wrap the root in the appropriate shell component | `<s-admin-action>`, `<s-admin-block>`, or `<s-admin-print-action>`. |
+
+---
+
+## 3. Extension Architecture
+
+### 3.1 Three Pillars
+
+Every Admin UI Extension consists of three interconnected parts:
+
+1. **Targets** — WHERE the extension appears in the Shopify Admin.
+2. **Target APIs** — WHAT data and functionality the extension can access.
+3. **Web Components** — HOW the extension renders its interface.
+
+### 3.2 Extension Lifecycle
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                     SHOPIFY ADMIN                        │
+│  Merchant navigates to a resource page                   │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│              TARGET RESOLUTION                           │
+│  Shopify checks registered targets for this page         │
+│  Evaluates should-render conditions (if configured)      │
+│  Injects sandbox for matching extensions                 │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│             EXTENSION INITIALIZATION                     │
+│  Default export async function is invoked                │
+│  Global `shopify` object is available                    │
+│  Pre-render data fetching occurs (if needed)             │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│                RENDER PHASE                               │
+│  Preact renders <s-*> components to document.body        │
+│  remote-dom serializes to host Admin                     │
+│  Extension is visible to the merchant                    │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│               INTERACTION PHASE                          │
+│  Merchant interacts with extension UI                    │
+│  Extension fetches data (backend or Direct API)          │
+│  UI updates via Preact state                             │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 3.3 The Global `shopify` Object
+
+The `shopify` global is injected by the Shopify runtime BEFORE your default export executes. It provides:
+
+| Property | Purpose |
+|---|---|
+| `shopify.data` | Contextual data (selected resources, page context) |
+| `shopify.data.selected` | Array of selected resource objects on the current page |
+| `shopify.auth` | Authentication for backend calls |
+| `shopify.auth.idToken()` | Returns a signed Shopify OpenID Connect ID token |
+| `shopify.query()` | Execute GraphQL Admin API queries directly (Standard API) |
+| `shopify.toast` | Show toast notifications in the Admin |
+| `shopify.resourcePicker()` | Open the Shopify resource picker modal |
+| `shopify.intents` | Navigate to other extension targets |
+
+MUST configure ESLint to recognize the `shopify` global:
+
+```javascript
+// .eslintrc.js
+module.exports = {
+  globals: {
+    shopify: "readonly",
+  },
+};
+```
+
+---
+
+## 4. Data Architecture
+
+### 4.1 Two Data Strategies
+
+Admin UI Extensions have two mechanisms for accessing data. The correct choice depends on what data is needed and what operations are performed.
+
+#### Strategy A: Direct API Access
+
+Extensions CAN query the GraphQL Admin API directly using `shopify.query()` or `fetch('shopify:admin/api/graphql.json')`. Shopify handles authentication automatically — no round trip to your backend.
+
+```
+┌──────────────┐    shopify:admin/api/graphql.json    ┌──────────────┐
+│   Extension  │ ──────────────────────────────────── │  Shopify API │
+└──────────────┘         (auto-authenticated)          └──────────────┘
+```
+
+**USE Direct API when:**
+
+- Reading Shopify resource data (products, orders, customers, metafields)
+- Performing simple mutations (tagging, metafield updates)
+- Data is available via GraphQL Admin API
+- No custom business logic is needed
+- Operation is scoped to the merchant's current session
+
+**AVOID Direct API when:**
+
+- Operation requires custom business logic or validation
+- Data comes from your app's database or third-party services
+- Operation involves multiple Shopify API calls that need transaction-like behavior
+- You need offline access mode and have not configured it
+- Operation requires access scopes the merchant hasn't granted
+
+#### Strategy B: Backend-First Architecture (Required for Business Logic)
+
+For anything beyond simple Shopify data reads/writes, the extension MUST delegate to your app backend.
+
+```
+┌──────────────┐      fetch()       ┌──────────────┐      GraphQL      ┌──────────────┐
+│   Extension  │ ─────────────────▶ │  App Backend │ ──────────────── │  Shopify API │
+└──────────────┘  (auto-auth for    └──────────────┘                   └──────────────┘
+                   same-origin)
+```
+
+**Backend is REQUIRED when:**
+
+- Custom business logic, rules, or validation
+- Database reads/writes (your app's data)
+- Third-party API integrations
+- Multi-step operations requiring server-side coordination
+- Sensitive operations (billing, access control, data transformations)
+- Background processing or queuing
+- Complex data aggregation across multiple Shopify resources
+
+### 4.2 Backend Responsibility Boundaries
+
+The extension is a THIN UI LAYER. The backend owns all business logic.
+
+| Responsibility | Extension | Backend |
+|---|---|---|
+| Rendering UI | ✅ | — |
+| User input collection | ✅ | — |
+| Loading/error state display | ✅ | — |
+| Simple Shopify data reads | ✅ (Direct API) | ✅ |
+| Simple Shopify mutations | ✅ (Direct API) | ✅ |
+| Business logic | NEVER | ✅ |
+| Data validation | Client-side hints only | ✅ (authoritative) |
+| Database operations | NEVER | ✅ |
+| Third-party integrations | NEVER | ✅ |
+| Token/secret management | NEVER | ✅ |
+| Complex Shopify API workflows | NEVER | ✅ |
+| Background jobs | NEVER | ✅ |
+
+### 4.3 Direct API Access in Detail
+
+#### Using `shopify.query()` (Recommended)
+
+```jsx
+import { render } from "preact";
+
+export default async () => {
+  const productId = shopify.data.selected?.[0]?.id;
+
+  const { data: { product } } = await shopify.query(
+    `
+    query GetProduct($id: ID!) {
+      product(id: $id) {
+        title
+        status
+        totalInventory
+      }
+    }
+    `,
+    { variables: { id: productId } }
+  );
+
+  render(<Extension product={product} />, document.body);
+};
+
+function Extension({ product }) {
+  return (
+    <s-admin-block heading="Product Details">
+      <s-stack direction="block" gap="base">
+        <s-text>{product.title}</s-text>
+        <s-badge tone={product.status === "ACTIVE" ? "success" : "info"}>
+          {product.status}
+        </s-badge>
+        <s-text color="subdued">
+          Inventory: {product.totalInventory}
+        </s-text>
+      </s-stack>
+    </s-admin-block>
+  );
+}
+```
+
+#### Using `fetch()` with Shopify Protocol
+
+```jsx
+async function getProduct(id) {
+  const res = await fetch("shopify:admin/api/graphql.json", {
+    method: "POST",
+    body: JSON.stringify({
+      query: `
+        query GetProduct($id: ID!) {
+          product(id: $id) {
+            title
+            status
+          }
+        }
+      `,
+      variables: { id },
+    }),
+  });
+
+  const { data } = await res.json();
+  return data.product;
+}
+```
+
+#### Direct API Rules
+
+| Rule | Detail |
+|---|---|
+| Authentication | Automatic. Shopify handles auth for `shopify:admin/api/graphql.json`. |
+| Access mode | Online by default. Set `direct_api_mode = "offline"` in app TOML for offline. |
+| Scopes | MUST be declared in the app TOML file. Extensions inherit app scopes. |
+| Limitation | CANNOT manage storefront access tokens. |
+| Rate limits | Subject to standard Shopify API rate limits. Avoid N+1 queries. |
+| GraphQL only | REST Admin API is NOT available from extensions. |
+
+### 4.4 Backend Communication in Detail
+
+#### Same-Origin Fetch (App Backend)
+
+When fetching from your app's `app_url` domain or its subdomains, Shopify AUTOMATICALLY injects an `Authorization` header with a Shopify OpenID Connect ID Token. No manual token management is needed.
+
+```jsx
+// Relative URLs resolve against app_url — auth header is automatic
+async function getProductInsights(productId) {
+  const res = await fetch(`/api/products/${productId}/insights`);
+
+  if (!res.ok) {
+    throw new Error(`Backend error: ${res.status}`);
+  }
+
+  return res.json();
+}
+```
+
+#### Cross-Origin Fetch (Different Domain)
+
+For domains OTHER than your `app_url`, MUST manually obtain and attach the ID token.
+
+```jsx
+async function getExternalData(productId) {
+  const token = await shopify.auth.idToken();
+
+  const res = await fetch(`https://my-service.example.com/api/products/${productId}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`External service error: ${res.status}`);
+  }
+
+  return res.json();
+}
+```
+
+### 4.5 Authentication Rules
+
+| Scenario | Auth Mechanism | Manual Token? |
+|---|---|---|
+| Extension → Same-origin backend (`app_url` domain) | Auto-injected `Authorization` header with Shopify OIDC ID Token | NO |
+| Extension → Same-origin subdomain | Auto-injected `Authorization` header | NO |
+| Extension → Cross-origin backend | `shopify.auth.idToken()` with manual Bearer header | YES |
+| Extension → Shopify Direct API | Auto-authenticated by Shopify runtime | NO |
+| Backend → Shopify API | Offline session token from your server | N/A (server-side) |
+
+### 4.6 Fetch Rules
+
+| Rule | Enforcement |
+|---|---|
+| NEVER hardcode API tokens in extension code | STRICT — extensions are client-side |
+| ALWAYS validate responses before using data | STRICT |
+| ALWAYS handle network errors with try/catch | STRICT |
+| NEVER call REST Admin API from extensions | GraphQL only |
+| ALWAYS use `shopify.auth.idToken()` for cross-origin calls | STRICT |
+| Relative URLs resolve against `app_url` | Platform behavior — use for same-origin |
+
+---
+
+## 5. Folder Structure
+
+ALWAYS scaffold via Shopify CLI. NEVER create extension directories manually.
+
+```
+extensions/
+  admin-ui/
+    shopify.extension.toml          # Extension configuration — targets, API version, metadata
+    src/
+      ActionExtension.jsx           # Admin action entry point
+      BlockExtension.jsx            # Admin block entry point
+      ShouldRender.js               # Conditional rendering logic
+    components/
+      ProductForm.jsx               # Reusable form component
+      StatusBadge.jsx               # Reusable status display
+      LoadingState.jsx              # Loading skeleton
+      ErrorState.jsx                # Error fallback UI
+    services/
+      api.js                        # Backend fetch wrapper
+      graphql.js                    # Direct API query functions
+    locales/
+      en.default.json               # English translations
+      fr.json                       # French translations
+```
+
+### File Responsibilities
+
+| File/Directory | Purpose | Rules |
+|---|---|---|
+| `shopify.extension.toml` | Extension configuration | MUST exist. Defines targets, API version, metadata. |
+| `src/` | Entry point modules | One file per target. Each exports a default async function. |
+| `components/` | Reusable UI pieces | ONLY Shopify web components (`<s-*>`). NO custom HTML elements. |
+| `services/` | Data access layer | Fetch wrappers, GraphQL query builders. NO business logic in the extension — delegate to backend. |
+| `locales/` | Translation files | MUST include `en.default.json`. All user-facing strings SHOULD be translatable. |
+
+---
+
+## 6. Configuration (TOML)
+
+Every Admin UI Extension MUST have a `shopify.extension.toml` file.
+
+### 6.1 Required Properties
+
+```toml
+api_version = "2026-01"
+
+[[extensions]]
+type = "ui_extension"
+name = "Product Insights"
+handle = "product-insights"
+uid = "product-insights-uid"
+description = "Displays product analytics inline on the product page."
+
+  [[extensions.targeting]]
+  target = "admin.product-details.block.render"
+  module = "./src/BlockExtension.jsx"
+
+  [[extensions.targeting]]
+  target = "admin.product-details.action.render"
+  module = "./src/ActionExtension.jsx"
+```
+
+### 6.2 Property Rules
+
+| Property | Required | Rules |
+|---|---|---|
+| `api_version` | YES | MUST reflect a supported API version. Shopify recommends the latest. Versions older than 12 months lose support. |
+| `type` | YES | MUST be `"ui_extension"` for Admin UI extensions. |
+| `name` | YES | Merchant-facing. 5–30 characters. Translatable with `t:` prefix. |
+| `handle` | YES | Internal identifier. `a-z, A-Z, 0-9, -` only. 100 chars max. IMMUTABLE after first deploy. |
+| `uid` | YES | App-scoped unique ID. Used by `shopify app deploy` to track create/update/delete. |
+| `target` | YES | Identifies WHERE in the Admin the extension renders. |
+| `module` | YES | Path to the JS file containing the extension entry point. |
+
+---
+
+## 7. UI Component System
+
+Admin UI Extensions use Shopify's web components — prefixed with `<s-*>`. These are native UI elements built with `remote-dom` that follow Shopify's design system. They are NOT Polaris React components.
+
+### 7.1 Component Categories
+
+#### Settings & Templates (Extension Wrappers)
+
+EVERY extension MUST be wrapped in its corresponding shell component.
+
+| Type | Component | Usage |
+|---|---|---|
+| Action (modal) | `<s-admin-action>` | Wraps modal content for action targets |
+| Block (inline) | `<s-admin-block>` | Wraps card content for block targets |
+| Print Action | `<s-admin-print-action>` | Wraps print preview for print targets |
+
+#### Layout & Structure
+
+| Component | Purpose |
+|---|---|
+| `<s-stack>` | Flexbox-style layout (inline or block direction) |
+| `<s-grid>` | CSS Grid layout |
+| `<s-box>` | Generic container with padding, borders, background |
+| `<s-section>` | Semantic section grouping |
+| `<s-divider>` | Visual separator |
+
+#### Typography & Content
+
+| Component | Purpose |
+|---|---|
+| `<s-heading>` | Section headings |
+| `<s-text>` | Inline text with tone and color |
+| `<s-paragraph>` | Block-level text |
+| `<s-chip>` | Label/tag display |
+
+#### Forms
+
+| Component | Purpose |
+|---|---|
+| `<s-form>` | Form wrapper |
+| `<s-text-field>` | Single-line text input |
+| `<s-text-area>` | Multi-line text input |
+| `<s-number-field>` | Numeric input |
+| `<s-money-field>` | Currency input |
+| `<s-select>` | Dropdown selection |
+| `<s-checkbox>` | Checkbox input |
+| `<s-switch>` | Toggle switch |
+| `<s-choice-list>` | Radio/checkbox group |
+| `<s-date-field>` | Date input |
+| `<s-email-field>` | Email input |
+| `<s-url-field>` | URL input |
+| `<s-search-field>` | Search input |
+| `<s-color-field>` | Color picker input |
+| `<s-drop-zone>` | File upload area |
+
+#### Actions
+
+| Component | Purpose |
+|---|---|
+| `<s-button>` | Primary action trigger |
+| `<s-button-group>` | Groups primary/secondary actions |
+| `<s-link>` | Navigation link |
+| `<s-clickable>` | Generic clickable container |
+| `<s-menu>` | Dropdown menu |
+
+#### Feedback & Status
+
+| Component | Purpose |
+|---|---|
+| `<s-banner>` | Informational/warning/error banner |
+| `<s-badge>` | Status indicator |
+| `<s-spinner>` | Loading state |
+| `<s-tooltip>` | Hover tooltip |
+
+#### Media & Visuals
+
+| Component | Purpose |
+|---|---|
+| `<s-image>` | Image display |
+| `<s-thumbnail>` | Small image preview |
+| `<s-avatar>` | User/entity avatar |
+| `<s-icon>` | System icon |
+
+#### Data Display
+
+| Component | Purpose |
+|---|---|
+| `<s-table>` | Tabular data with pagination |
+| `<s-ordered-list>` | Numbered list |
+| `<s-unordered-list>` | Bulleted list |
+
+### 7.2 Layout Patterns
+
+#### Admin Action (Modal) Layout
+
+```jsx
+function ActionExtension() {
+  return (
+    <s-admin-action heading="Update Product Tags">
+      <s-stack direction="block" gap="base">
+        <s-text-field
+          label="Tag"
+          name="tag"
+          placeholder="Enter a tag"
+          required
+        />
+        <s-select label="Priority" name="priority">
+          <s-option value="high">High</s-option>
+          <s-option value="medium" selected>Medium</s-option>
+          <s-option value="low">Low</s-option>
+        </s-select>
+      </s-stack>
+
+      <s-button slot="primary-action" variant="primary" type="submit">
+        Save
+      </s-button>
+      <s-button slot="secondary-actions">
+        Cancel
+      </s-button>
+    </s-admin-action>
+  );
+}
+```
+
+#### Admin Block (Inline Card) Layout
+
+```jsx
+function BlockExtension() {
+  return (
+    <s-admin-block heading="Inventory Alerts" collapsed-summary="2 alerts">
+      <s-stack direction="block" gap="base">
+        <s-banner heading="Low Stock" tone="warning">
+          Only 3 units remaining.
+        </s-banner>
+        <s-stack direction="inline" justify-content="space-between" align-items="center">
+          <s-text>SKU: PROD-001</s-text>
+          <s-badge tone="warning">Low</s-badge>
+        </s-stack>
+      </s-stack>
+    </s-admin-block>
+  );
+}
+```
+
+---
+
+## 8. Backend Communication
+
+### 8.1 Request Flow
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ EXTENSION (thin UI layer)                                        │
+│                                                                  │
+│  1. Read context from shopify.data                              │
+│  2. Send fetch() to backend (auto-auth for same-origin)         │
+│  3. Receive structured JSON response                             │
+│  4. Update UI via Preact state                                  │
+└──────────────────────┬───────────────────────────────────────────┘
+                       │
+┌──────────────────────▼───────────────────────────────────────────┐
+│ APP BACKEND (business logic owner)                               │
+│                                                                  │
+│  1. Verify ID token from Authorization header                   │
+│  2. Extract shop domain from token claims                        │
+│  3. Execute business logic, validation, access control           │
+│  4. Call Shopify Admin API with offline session token            │
+│  5. Persist to database as needed                                │
+│  6. Return structured JSON response                              │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+### 8.2 Backend Fetch Wrapper
+
+```jsx
+// services/api.js
+
+/**
+ * @param {string} path
+ * @param {RequestInit} [options]
+ * @returns {Promise<any>}
+ */
+async function apiFetch(path, options = {}) {
+  // Same-origin requests: Shopify auto-injects Authorization header
+  // Cross-origin requests: manually attach idToken
+  const res = await fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+  if (!res.ok) {
+    const errorBody = await res.json().catch(() => null);
+    throw new Error(
+      errorBody?.error?.message ?? `Request failed: ${res.status}`
+    );
+  }
+
+  const body = await res.json();
+
+  if (!body.success) {
+    throw new Error(body.error?.message ?? "Unknown error");
+  }
+
+  return body.data;
+}
+
+/**
+ * For cross-origin requests, manually attach the token
+ * @param {string} url
+ * @param {RequestInit} [options]
+ * @returns {Promise<any>}
+ */
+async function crossOriginFetch(url, options = {}) {
+  const token = await shopify.auth.idToken();
+
+  return apiFetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...options.headers,
+    },
+  });
+}
+
+export async function getProductInsights(productId) {
+  return apiFetch(`/api/products/${productId}/insights`);
+}
+
+export async function saveProductTags(productId, tags) {
+  return apiFetch(`/api/products/${productId}/tags`, {
+    method: "POST",
+    body: JSON.stringify({ tags }),
+  });
+}
+```
+
+---
+
+## 9. State Management
+
+### 9.1 Rules
+
+1. **Local state ONLY.** Use `useState` and `useReducer` from `preact/hooks`. NEVER use Redux, Zustand, Jotai, or any external state library.
+2. **No global state.** Each extension mount is independent. State does NOT persist across page navigations.
+3. **Minimal state.** Keep state close to where it is consumed. Lift state ONLY when two sibling components need the same data.
+4. **Derived state over stored state.** Compute values from existing state instead of storing duplicates.
+5. **Extensions are ephemeral.** Treat every mount as a fresh start. If state needs to survive navigations, persist it via your backend.
+
+### 9.2 State Patterns
+
+```jsx
+import { useState, useCallback } from "preact/hooks";
+
+function TagEditor({ productId }) {
+  const [tags, setTags] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const handleSave = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      await saveProductTags(productId, tags);
+      shopify.toast.show("Tags saved");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save tags");
+    } finally {
+      setLoading(false);
+    }
+  }, [productId, tags]);
+
+  return (
+    <s-admin-action heading="Edit Tags" loading={loading}>
+      {error && (
+        <s-banner heading="Error" tone="critical" dismissible>
+          {error}
+        </s-banner>
+      )}
+
+      <s-text-field
+        label="Add tag"
+        name="tag"
+        value=""
+        onInput={(e) => {
+          /* handle input */
+        }}
+      />
+
+      <s-button slot="primary-action" variant="primary" onClick={handleSave}>
+        Save
+      </s-button>
+    </s-admin-action>
+  );
+}
+```
+
+### 9.3 Anti-Patterns for State
+
+| Anti-Pattern | Why |
+|---|---|
+| Using Redux / Zustand / MobX | Bloats bundle, unnecessary for extension scope |
+| Storing derived data | Recompute from source state instead |
+| Complex nested state objects | Use flat, independent state variables |
+| Using `useEffect` for state synchronization chains | Leads to cascading re-renders |
+| Attempting to persist state client-side | No localStorage/sessionStorage. Use backend. |
+
+---
+
+## 10. Performance
+
+### 10.1 Bundle Size
+
+The compiled UI extension bundle MUST NOT exceed **64 KB**. Shopify enforces this at deployment. Exceeding the limit will block deployment.
+
+This limit exists to ensure fast loading times inside the Shopify Admin. Plan your dependency choices accordingly.
+
+### 10.2 Performance Rules
+
+| Rule | Rationale |
+|---|---|
+| Keep bundle well under 64 KB | Leave headroom for future feature growth |
+| Avoid large libraries (lodash, moment, date-fns, axios) | Each adds 10–70 KB. Use native APIs instead. |
+| Use named imports, not wildcard imports | Enables tree-shaking |
+| Fetch data on mount or in the async entry point | NEVER at import time |
+| Avoid synchronous heavy computation | Blocks rendering in the sandbox |
+| Show loading states during async operations | `<s-spinner>` or banner |
+| Clean up intervals and subscriptions in `useEffect` return | Prevents memory leaks across mounts |
+| Avoid importing full icon sets | Import individual icons |
+
+### 10.3 Bundle Analysis
+
+Check your bundle size before deployment:
+
+```bash
+cd extensions/admin-ui
+npx esbuild src/ActionExtension.jsx --bundle --minify --outfile=out.js --analyze
+```
+
+### 10.4 Import Rules
+
+```jsx
+// ✅ CORRECT — Named imports, tree-shakeable
+import { render } from "preact";
+import { useState, useEffect } from "preact/hooks";
+
+// ❌ WRONG — Full library import
+import * as Preact from "preact";
+import _ from "lodash";
+```
+
+### 10.5 Dependency Guidelines
+
+| Category | Allowed | Guidance |
+|---|---|---|
+| Preact | YES | Core runtime. Provided by the extension environment. |
+| Small utility libs (<5 KB) | YES, with caution | Must fit within 64 KB total. Evaluate need carefully. |
+| Date formatting | USE `Intl.DateTimeFormat` | Native browser API. Zero bundle cost. |
+| HTTP client | USE native `fetch` | Available in the sandbox. No need for axios. |
+| Validation | Minimal or inline | Zod/Yup are too large. Use simple functions or delegate to backend. |
+| State management | USE `useState`/`useReducer` | No external state libraries. |
+
+---
+
+## 11. Security Rules
+
+### 11.1 Strict Rules
+
+| Rule | Detail |
+|---|---|
+| NEVER embed API tokens or secrets in extension code | Extensions are client-side. All code is inspectable. |
+| NEVER expose shop secrets, database credentials, or internal IDs | Ship ONLY display data to the extension. |
+| NEVER trust extension input on the backend | ALWAYS validate and sanitize server-side. The extension is an untrusted client. |
+| ALWAYS validate ID tokens on the backend | Verify signature, expiry, and audience using Shopify's public keys. |
+| NEVER store sensitive data in extension state | State is ephemeral and inspectable via browser tools. |
+| ALWAYS use HTTPS for all external requests | No exceptions. |
+| NEVER use `eval()`, `Function()`, or `innerHTML` | XSS vectors. |
+| Backend MUST enforce authorization | NEVER rely on extension-side checks for access control. |
+
+### 11.2 CORS Configuration (Backend)
+
+When serving cross-origin requests from extensions:
+
+```javascript
+// Backend CORS configuration
+const ALLOWED_ORIGINS = [
+  "https://admin.shopify.com",
+];
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE");
+  }
+  next();
+});
+```
+
+---
+
+## 12. UX Rules
+
+### 12.1 Mandatory Patterns
+
+| Rule | Detail |
+|---|---|
+| ALWAYS match Shopify Admin visual style | Extensions MUST feel native to the Admin. |
+| ALWAYS show loading states | Use `<s-spinner>` during async operations. |
+| ALWAYS provide feedback for actions | Use `shopify.toast.show()` for success/failure. |
+| ALWAYS use descriptive button labels | "Save Tags" not "Submit". |
+| Keep interactions short and focused | Extensions are contextual tools, not full apps. |
+| ALWAYS use banners for errors | `<s-banner tone="critical">` for error states. |
+| Web components handle keyboard navigation | No manual ARIA needed for standard components. |
+| ALWAYS provide `collapsed-summary` for blocks | Shows context when the block is collapsed. |
+| NEVER build complex multi-step wizards inside extensions | Use your embedded app for complex workflows. |
+
+### 12.2 Toast Notifications
+
+```jsx
+// Success
+shopify.toast.show("Product tags updated");
+
+// Error
+shopify.toast.show("Failed to update tags", { isError: true });
+```
+
+### 12.3 Confirmation Pattern
+
+For destructive actions, ALWAYS confirm before executing:
+
+```jsx
+function DeleteAction({ productId }) {
+  const [confirming, setConfirming] = useState(false);
+
+  return (
+    <s-admin-action heading={confirming ? "Confirm Delete" : "Delete Product"}>
+      {confirming ? (
+        <s-banner heading="This action cannot be undone" tone="critical">
+          Deleting this product will remove all associated data.
+        </s-banner>
+      ) : (
+        <s-text>Are you sure you want to delete this product?</s-text>
+      )}
+
+      <s-button
+        slot="primary-action"
+        variant="primary"
+        tone="critical"
+        onClick={() => {
+          if (confirming) {
+            // Execute delete via backend
+          } else {
+            setConfirming(true);
+          }
+        }}
+      >
+        {confirming ? "Yes, Delete" : "Delete"}
+      </s-button>
+      <s-button slot="secondary-actions" onClick={() => setConfirming(false)}>
+        Cancel
+      </s-button>
+    </s-admin-action>
+  );
+}
+```
+
+---
+
+## 13. Extension Points (Targets)
+
+### 13.1 Target Types
+
+| Target Type | Description | Shell Component |
+|---|---|---|
+| **Action** | Menu item in "More actions" dropdown. Opens a modal. | `<s-admin-action>` |
+| **Selection Action** | Menu item when merchants select multiple resources on index pages. Bulk operations. | `<s-admin-action>` |
+| **Block** | Inline card on resource detail pages. Merchants must add and pin blocks. | `<s-admin-block>` |
+| **Configuration** | Settings UI for product configuration or Shopify Functions. | `<s-admin-block>` |
+| **Print Action** | Menu item in the "Print" menu on order/product pages. | `<s-admin-print-action>` |
+| **Runnable** | Headless — executes code and returns data without rendering UI. Used for Sidekick, segment templates. | None |
+
+### 13.2 Common Targets
+
+#### Product Targets
+
+| Target | Type |
+|---|---|
+| `admin.product-details.action.render` | Action modal on product page |
+| `admin.product-details.action.should-render` | Conditional render for product action |
+| `admin.product-details.block.render` | Block card on product page |
+| `admin.product-details.configuration.render` | Product configuration panel |
+
+#### Order Targets
+
+| Target | Type |
+|---|---|
+| `admin.order-details.action.render` | Action modal on order page |
+| `admin.order-details.block.render` | Block card on order page |
+| `admin.order-details.print-action.render` | Print action on order page |
+
+#### Customer Targets
+
+| Target | Type |
+|---|---|
+| `admin.customer-details.action.render` | Action modal on customer page |
+| `admin.customer-details.block.render` | Block card on customer page |
+
+#### Index (List) Targets
+
+| Target | Type |
+|---|---|
+| `admin.product-index.action.render` | Action on products list page |
+| `admin.product-index.selection-action.render` | Bulk action on selected products |
+| `admin.order-index.action.render` | Action on orders list page |
+| `admin.order-index.selection-action.render` | Bulk action on selected orders |
+
+#### Function Configuration Targets
+
+| Target | Type |
+|---|---|
+| `admin.discount-details.function-settings.render` | Discount function settings |
+| `admin.settings.validation.render` | Validation function settings |
+| `admin.order-routing.rule.render` | Order routing function settings |
+
+### 13.3 Should-Render Targets
+
+Control whether an action appears conditionally. Should-render modules export a default async function that returns `{ display: boolean }`.
+
+```jsx
+// src/ShouldRender.js
+export default async () => {
+  const productId = shopify.data.selected?.[0]?.id;
+
+  if (!productId) {
+    return { display: false };
+  }
+
+  const { data: { product } } = await shopify.query(
+    `
+    query GetProduct($id: ID!) {
+      product(id: $id) {
+        status
+      }
+    }
+    `,
+    { variables: { id: productId } }
+  );
+
+  return {
+    display: product.status === "ACTIVE",
+  };
+};
+```
+
+TOML configuration for should-render:
+
+```toml
+[[extensions.targeting]]
+target = "admin.product-details.action.should-render"
+module = "./src/ShouldRender.js"
+
+[[extensions.targeting]]
+target = "admin.product-details.action.render"
+module = "./src/ActionExtension.jsx"
+```
+
+---
+
+## 14. Error Handling
+
+### 14.1 Rules
+
+1. **NEVER let the extension crash.** Unhandled errors kill the extension silently — the merchant sees a blank space.
+2. **ALWAYS wrap async operations in try/catch.** Every `fetch`, every `shopify.query`.
+3. **ALWAYS show a fallback UI on error.** Use `<s-banner tone="critical">`.
+4. **NEVER expose raw error details to the merchant.** Show human-readable messages only.
+5. **Log errors to your backend.** Extensions have no persistent local logging.
+
+### 14.2 Error Boundary Pattern
+
+```jsx
+import { Component, render } from "preact";
+
+class ErrorBoundary extends Component {
+  state = { hasError: false, errorMessage: "" };
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: error instanceof Error ? error.message : "Unknown error",
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <s-admin-block heading="Extension Error">
+          <s-banner heading="Something went wrong" tone="critical">
+            This extension encountered an error. Please reload the page.
+          </s-banner>
+        </s-admin-block>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+export default async () => {
+  render(
+    <ErrorBoundary>
+      <Extension />
+    </ErrorBoundary>,
+    document.body
+  );
+};
+```
+
+### 14.3 Async Error Handling
+
+```jsx
+function DataBlock() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const productId = shopify.data.selected?.[0]?.id;
+        if (!productId) {
+          setError("No product selected.");
+          setLoading(false);
+          return;
+        }
+
+        const result = await getProductInsights(productId);
+        setData(result);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to load data.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, []);
+
+  if (loading) {
+    return (
+      <s-admin-block heading="Insights">
+        <s-stack direction="inline" justify-content="center" padding="large">
+          <s-spinner accessibility-label="Loading insights" />
+        </s-stack>
+      </s-admin-block>
+    );
+  }
+
+  if (error) {
+    return (
+      <s-admin-block heading="Insights">
+        <s-banner heading="Failed to load" tone="critical" dismissible>
+          {error}
+        </s-banner>
+      </s-admin-block>
+    );
+  }
+
+  return (
+    <s-admin-block heading="Insights" collapsed-summary={`Score: ${data.score}`}>
+      <s-text>Score: {data.score}</s-text>
+      <s-text>Trend: {data.trend}</s-text>
+    </s-admin-block>
+  );
+}
+```
+
+---
+
+## 15. Limitations
+
+These are platform constraints. Understanding them prevents wasted effort.
+
+### 15.1 Runtime Constraints
+
+| Limitation | Detail |
+|---|---|
+| No direct DOM access | Components render via `remote-dom`. Standard DOM query/manipulation APIs do not behave as expected. |
+| No custom CSS | Cannot inject stylesheets. Cannot use `style` attributes. All visual control is through `<s-*>` component props. |
+| Restricted browser APIs | `window`, `document`, `localStorage`, `sessionStorage` are either unavailable or behave differently in the sandbox. |
+| No WebSocket | Real-time connections are not supported. Use polling or backend-initiated updates. |
+| No Web Workers | Cannot spawn background threads. |
+
+### 15.2 Bundle Constraints
+
+| Limitation | Detail |
+|---|---|
+| 64 KB compiled bundle limit | Enforced at deployment. Plan dependencies carefully. |
+| No dynamic imports (`import()`) | All code MUST be in the static bundle. |
+| Large npm packages are impractical | lodash (~70 KB), moment (~67 KB), axios (~13 KB) consume most or all of the budget. |
+| Preact is the rendering runtime | `react` and `react-dom` are NOT available. Import from `preact` and `preact/hooks`. |
+
+### 15.3 API Constraints
+
+| Limitation | Detail |
+|---|---|
+| Direct API cannot manage storefront access tokens | Use backend for storefront token operations. |
+| GraphQL only | REST Admin API is NOT available from extensions. |
+| Online access mode by default | Offline requires explicit `direct_api_mode = "offline"` in app TOML. |
+| Scopes MUST be pre-declared | Cannot request scopes dynamically at runtime. |
+| Direct API subject to rate limits | Batch queries, avoid loops. |
+
+### 15.4 UI Constraints
+
+| Limitation | Detail |
+|---|---|
+| `<s-*>` web components ONLY | No custom HTML elements. No third-party UI libraries. |
+| No portal/modal creation | Use `<s-admin-action>` for modals. |
+| No routing | Extensions are single-view per target. Use intents for cross-target navigation. |
+
+---
+
+## 16. Anti-Patterns
+
+### 16.1 NEVER Do These
+
+| Anti-Pattern | Why It Fails | Correct Approach |
+|---|---|---|
+| Importing `@shopify/polaris` | Polaris React components do NOT work in the extension sandbox | Use `<s-*>` web components |
+| Importing `react` / `react-dom` | Not available in the extension runtime | Use `preact` and `preact/hooks` |
+| Using `fetch()` to REST Admin API endpoints | REST API is not available from extensions | Use `shopify.query()` or `fetch('shopify:admin/api/graphql.json')` |
+| Embedding API tokens in source code | Tokens are visible in the client bundle | Use auto-auth (same-origin) or `shopify.auth.idToken()` (cross-origin) |
+| Using `document.createElement()` | DOM manipulation does not work in the sandboxed environment | Use Preact JSX with `<s-*>` components |
+| Installing `lodash`, `moment`, `axios` | Exceeds the 64 KB bundle limit | Use native JS methods, native `fetch`, `Intl` APIs |
+| Putting business logic in the extension | Extension is untrusted client code; logic must be authoritative | Delegate all business logic to your backend |
+| Using `useContext` for global state | Unnecessary complexity for extension scope | Use `useState` at the nearest common ancestor |
+| Building multi-page flows | Extensions are single-view; no routing exists | Use intents or action modals for separate flows |
+| Calling `shopify.query()` in a loop | Creates N+1 query storm; hits rate limits | Batch queries using GraphQL connections |
+| Ignoring error states | Silent failures confuse merchants | ALWAYS show `<s-banner tone="critical">` on error |
+| Skipping loading states | Empty UI feels broken | ALWAYS show `<s-spinner>` during async operations |
+| Using `setInterval` without `clearInterval` | Memory leak across extension mounts | ALWAYS clean up in `useEffect` return |
+| Creating extension directories manually | Missing required configuration scaffolding | ALWAYS use `shopify app generate extension` |
+| Manually managing auth tokens for same-origin requests | Shopify auto-injects Authorization header for `app_url` requests | Use relative URLs with plain `fetch()` |
+
+---
+
+## 17. CLI Scaffolding Commands
+
+ALWAYS scaffold via Shopify CLI. NEVER create extension files manually.
+
+### Admin Action Extension
+
+```bash
+shopify app generate extension --template admin_action --name my-admin-action
+```
+
+### Admin Block Extension
+
+```bash
+shopify app generate extension --template admin_block --name my-admin-block
+```
+
+### Admin Link Extension
+
+```bash
+shopify app generate extension --template admin_link --name admin-link-extension
+```
+
+### Admin Print Action Extension
+
+```bash
+shopify app generate extension --template admin_print --name my-admin-print-extension
+```
+
+### Deploy
+
+```bash
+cd my-app
+npm run deploy
+```
+
+---
+
+## 18. Complete Extension Examples
+
+### 18.1 Product Insights Block (Backend-First)
+
+This example demonstrates the recommended backend-first architecture: the extension is a thin UI layer that delegates data operations to the app backend.
+
+```jsx
+// extensions/product-insights/src/BlockExtension.jsx
+import { render, Component } from "preact";
+import { useState, useEffect, useCallback } from "preact/hooks";
+
+// --- API Service ---
+// Same-origin: Shopify auto-injects Authorization header
+async function fetchInsights(productId) {
+  const res = await fetch(`/api/products/${productId}/insights`);
+
+  if (!res.ok) {
+    throw new Error(`Failed to fetch insights: ${res.status}`);
+  }
+
+  const body = await res.json();
+  if (!body.success) {
+    throw new Error(body.error?.message ?? "Unknown error");
+  }
+
+  return body.data;
+}
+
+// --- Error Boundary ---
+class ErrorBoundary extends Component {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <s-admin-block heading="Product Insights">
+          <s-banner heading="Extension Error" tone="critical">
+            Something went wrong. Please reload the page.
+          </s-banner>
+        </s-admin-block>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// --- Main Component ---
+function InsightsBlock() {
+  const [insights, setInsights] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const productId = shopify.data.selected?.[0]?.id;
+
+  const loadInsights = useCallback(async () => {
+    if (!productId) {
+      setError("No product selected.");
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const data = await fetchInsights(productId);
+      setInsights(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load insights.");
+    } finally {
+      setLoading(false);
+    }
+  }, [productId]);
+
+  useEffect(() => {
+    loadInsights();
+  }, [loadInsights]);
+
+  if (loading) {
+    return (
+      <s-admin-block heading="Product Insights">
+        <s-stack direction="inline" justify-content="center" padding="base">
+          <s-spinner accessibility-label="Loading insights" />
+        </s-stack>
+      </s-admin-block>
+    );
+  }
+
+  if (error) {
+    return (
+      <s-admin-block heading="Product Insights">
+        <s-banner heading="Failed to load insights" tone="critical">
+          {error}
+        </s-banner>
+      </s-admin-block>
+    );
+  }
+
+  const trendTone = insights.trend === "up" ? "success" : insights.trend === "down" ? "critical" : "info";
+
+  return (
+    <s-admin-block heading="Product Insights" collapsed-summary={`Score: ${insights.score}`}>
+      <s-stack direction="block" gap="base">
+        <s-stack direction="inline" justify-content="space-between" align-items="center">
+          <s-text type="strong">Performance Score</s-text>
+          <s-badge tone={trendTone}>{insights.score}/100</s-badge>
+        </s-stack>
+
+        <s-divider />
+
+        <s-stack direction="inline" justify-content="space-between" align-items="center">
+          <s-text>Trend</s-text>
+          <s-text color="subdued">{insights.trend}</s-text>
+        </s-stack>
+
+        <s-stack direction="inline" justify-content="space-between" align-items="center">
+          <s-text>Last Updated</s-text>
+          <s-text color="subdued">{insights.lastUpdated}</s-text>
+        </s-stack>
+      </s-stack>
+    </s-admin-block>
+  );
+}
+
+// --- Entry Point ---
+export default async () => {
+  render(
+    <ErrorBoundary>
+      <InsightsBlock />
+    </ErrorBoundary>,
+    document.body
+  );
+};
+```
+
+### 18.2 Product Tag Action (Direct API)
+
+This example demonstrates Direct API access for simple Shopify data mutations without touching the backend.
+
+```jsx
+// extensions/product-tagger/src/ActionExtension.jsx
+import { render } from "preact";
+import { useState, useCallback } from "preact/hooks";
+
+const ADD_TAGS_MUTATION = `
+  mutation AddTags($id: ID!, $tags: [String!]!) {
+    tagsAdd(id: $id, tags: $tags) {
+      node {
+        ... on Product {
+          id
+          tags
+        }
+      }
+      userErrors {
+        field
+        message
+      }
+    }
+  }
+`;
+
+function TagAction() {
+  const [tag, setTag] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const productId = shopify.data.selected?.[0]?.id;
+
+  const handleSubmit = useCallback(async () => {
+    if (!tag.trim()) {
+      setError("Tag cannot be empty.");
+      return;
+    }
+
+    if (!productId) {
+      setError("No product selected.");
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const { data } = await shopify.query(ADD_TAGS_MUTATION, {
+        variables: { id: productId, tags: [tag.trim()] },
+      });
+
+      if (data.tagsAdd.userErrors.length > 0) {
+        setError(data.tagsAdd.userErrors[0].message);
+        return;
+      }
+
+      shopify.toast.show("Tag added successfully");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add tag.");
+    } finally {
+      setLoading(false);
+    }
+  }, [tag, productId]);
+
+  return (
+    <s-admin-action heading="Add Product Tag" loading={loading}>
+      {error && (
+        <s-banner heading="Error" tone="critical" dismissible>
+          {error}
+        </s-banner>
+      )}
+
+      <s-text-field
+        label="Tag name"
+        name="tag"
+        value={tag}
+        placeholder="e.g., seasonal, featured"
+        required
+        onInput={(e) => setTag(e.target.value)}
+      />
+
+      <s-button slot="primary-action" variant="primary" onClick={handleSubmit}>
+        Add Tag
+      </s-button>
+      <s-button slot="secondary-actions">
+        Cancel
+      </s-button>
+    </s-admin-action>
+  );
+}
+
+export default async () => {
+  render(<TagAction />, document.body);
+};
+```
+
+### 18.3 TOML for Multi-Target Extension
+
+```toml
+api_version = "2026-01"
+
+[[extensions]]
+type = "ui_extension"
+name = "Product Tools"
+handle = "product-tools"
+uid = "product-tools-uid"
+description = "Product insights and tagging tools."
+
+  [[extensions.targeting]]
+  target = "admin.product-details.block.render"
+  module = "./src/BlockExtension.jsx"
+
+  [[extensions.targeting]]
+  target = "admin.product-details.action.render"
+  module = "./src/ActionExtension.jsx"
+
+  [[extensions.targeting]]
+  target = "admin.product-details.action.should-render"
+  module = "./src/ShouldRender.js"
+```
+
+---
+
+## 19. Custom Protocols
+
+Shopify extensions support custom URL protocols for navigation and API access:
+
+| Protocol | Purpose | Example |
+|---|---|---|
+| `shopify:admin` | Link to Shopify Admin pages | `shopify:admin/products/1234567890` |
+| `shopify:admin/api/graphql.json` | Direct GraphQL Admin API access | Used in `fetch()` calls |
+| `app:` | Link to your embedded app pages | `app:settings` |
+| Relative paths (`/`) | Resolve against `app_url` for backend calls | `/api/products/123` |
+
+```jsx
+// Link to a product in Shopify Admin
+<s-link href="shopify:admin/products/1234567890">
+  View in Admin
+</s-link>
+
+// Link to your embedded app
+<s-link href="app:settings">
+  App Settings
+</s-link>
+```
+
+---
+
+## 20. Deployment Checklist
+
+Before deploying ANY Admin UI Extension:
+
+- [ ] Bundle size is under 64 KB compiled
+- [ ] All targets are correctly defined in `shopify.extension.toml`
+- [ ] `api_version` reflects a current, supported version
+- [ ] All user-facing strings use translation keys where possible
+- [ ] Error boundaries wrap all entry points
+- [ ] Loading states exist for all async operations
+- [ ] Error states exist for all failure paths
+- [ ] No API tokens or secrets are embedded in source code
+- [ ] Cross-origin requests use `shopify.auth.idToken()`
+- [ ] Same-origin requests use relative URLs (auto-auth)
+- [ ] Backend validates all incoming requests and ID tokens
+- [ ] ESLint is configured with `shopify: "readonly"` global
+- [ ] Extension was scaffolded via Shopify CLI
+- [ ] `collapsed-summary` is set on all block extensions
+- [ ] Toast notifications provide feedback for all actions
+- [ ] Destructive actions have confirmation flows
+- [ ] Business logic lives in the backend, not the extension
+- [ ] Direct API is used only for simple, scoped Shopify data operations

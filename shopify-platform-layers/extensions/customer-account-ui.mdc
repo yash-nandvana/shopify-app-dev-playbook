@@ -1,0 +1,339 @@
+---
+description: "Complete system for building production-grade Shopify Customer Account UI Extensions"
+globs: ["extensions/customer-account-ui/**/*.jsx", "extensions/customer-account-ui/**/*.js", "extensions/**/shopify.extension.toml"]
+alwaysApply: false
+---
+
+# Customer Account UI Extensions — Architecture & Development System
+
+---
+
+## 1. Customer Account UI Overview
+
+Customer Account UI Extensions are sandboxed UI modules that execute exclusively within the authenticated Shopify customer account environment.
+
+### What They Are
+
+- Preact-based extensions injected into defined extension targets within the new Customer Account pages.
+- Rendered via Remote DOM with Shopify-provided `<ui-*>` and `<customer-account-*>` components.
+- Secure, isolated environments separated from the host page.
+
+### Execution Context
+
+- They run ONLY for authenticated buyers inside `account.shopify.com` or shop-specific customer accounts.
+- They NEVER run in the Shopify Admin.
+- They NEVER run in Shopify Checkout.
+
+---
+
+## 2. Capability Matrix
+
+Feature | Customer Account UI | Admin UI | Checkout UI
+--------|---------------------|----------|------------
+Admin API | ❌ No | ⚠️ Limited | ❌ No
+Backend calls | ✅ Yes | ✅ Yes | ✅ Yes
+Direct DOM | ❌ No | ❌ No | ❌ No
+Polaris | ❌ No | ⚠️ Partial | ❌ No
+
+---
+
+## 3. Extension Architecture
+
+### React Extension API (Modern Pattern)
+
+You MUST use the modern `reactExtension` pattern. This is the current direction Shopify is standardizing on.
+
+MUST import `reactExtension` from `@shopify/ui-extensions-react/customer-account`.
+
+```javascript
+import { reactExtension, Banner } from "@shopify/ui-extensions-react/customer-account";
+
+export default reactExtension(
+  "customer-account.order-status.block.render",
+  () => <App />
+);
+
+function App() {
+  return <Banner status="info">Account extension active</Banner>;
+}
+```
+
+### System Flow
+
+The complete data lifecycle follows this strict path:
+Customer UI → Extension → Backend → Shopify API → DB → Response
+
+### Lifecycle Constraints
+
+- **No persistent memory**: Memory resets across navigation boundaries.
+- **Frequent re-initialization**: Extensions mount and unmount rapidly based on target visibility.
+- **Idempotency**: Side effects (like `useEffect` analytics firing) MUST be idempotent to prevent duplicate actions.
+
+---
+
+## 4. Folder Structure
+
+Extensions MUST adhere to the following strict directory structure scaffolded by the Shopify CLI.
+
+```
+extensions/
+  customer-account/
+    shopify.extension.toml      # Extension configuration and targets
+    src/
+      index.jsx                 # Entry points and routing logic
+    components/                 # Pure Shopify UI component wrappers
+    hooks/                      # Custom hooks for state and API logic
+    services/                   # Backend request abstractions
+    locales/                    # Translation mappings
+```
+
+- **`shopify.extension.toml`**: System-of-record for targeting and permissions.
+- **`src/`**: Bootstrap and top-level block providers.
+- **`components/`**: Strict encapsulation of Shopify UI elements. NEVER contain complex business logic.
+- **`hooks/`**: Data transformations and localized state control.
+- **`services/`**: Network communication isolated from UI rendering.
+
+---
+
+## 5. Extension Targets
+
+Customer Account extensions inject into specific locations within the customer portal.
+
+### Supported Scopes
+
+- **Order Index**: `customer-account.order-index.block.render`
+- **Order Status**: `customer-account.order-status.block.render`
+- **Profile**: `customer-account.profile.block.render`
+- **Full Page**: `customer-account.page.render`
+
+MUST configure targets in `shopify.extension.toml`.
+
+```toml
+[[extensions.targeting]]
+target = "customer-account.order-status.block.render"
+module = "./src/index.jsx"
+```
+
+---
+
+## 6. UI Component System
+
+You MUST use Shopify-provided extension UI components.
+
+### UI Rules
+
+- **NO Polaris**: `@shopify/polaris` is BLOCKED. It will break the bundle.
+- **NO Custom Elements**: Standard HTML tags (`<div>`, `<span>`, `<input>`) are BLOCKED.
+- **Styling**: Component styling inherits the merchant's branding automatically. Inline styles or CSS modules are NEVER permitted.
+
+### Common Components
+
+- **Layout**: `BlockStack`, `InlineStack`, `Card`, `Section`
+- **Typography**: `Text`, `Heading`
+- **Feedback**: `Banner`, `Spinner`
+- **Actions**: `Button`, `Link`
+
+```javascript
+import { BlockStack, Text, Button } from "@shopify/ui-extensions-react/customer-account";
+
+function LoyaltySummary({ points }) {
+  return (
+    <BlockStack spacing="tight">
+      <Text size="large" appearance="strong">{points} Reward Points</Text>
+      <Button onPress={() => redeemPoints()}>Redeem</Button>
+    </BlockStack>
+  );
+}
+```
+
+---
+
+## 7. Data Access Model
+
+Data is accessed through the extension hooks / signals rather than direct API calls when possible.
+
+### Available Context
+
+- **Customer Data**: Authenticated customer ID, email.
+- **Shop Context**: Domain.
+- **Order Data**: Order details (only available in order-specific targets).
+- **Session Token**: JWT for backend validation.
+
+### Storefront API Limitations
+
+Storefront API access is LIMITED and MUST NOT be used for:
+- Sensitive data
+- Write operations
+- Business logic
+
+Your App Backend MUST be the default data layer.
+
+---
+
+## 8. Extension APIs & Hooks
+
+Extensions MUST rely on provided APIs only.
+
+- `useApi()`: Access the full api object context.
+- `useSessionToken()`: Access the token directly.
+- `useLocalization()`: Access language and country settings.
+- `useNavigation()`: Access navigation controls (if available on target).
+
+---
+
+## 9. State Management
+
+### Strict Directives
+
+- **Local State ONLY**: Utilize `useState` and `useReducer` for interaction control.
+- **NO Global State Frameworks**: Redux, Zustand, and Context API providers spanning large trees are FORBIDDEN due to memory and initialization overhead.
+- **Minimal Logic**: Extensions MUST act as dumb terminals. Perform calculations on the backend.
+
+```javascript
+import { useState } from "react";
+import { Button, BlockStack, Text } from "@shopify/ui-extensions-react/customer-account";
+
+function ToggleFeature() {
+  const [active, setActive] = useState(false);
+
+  return (
+    <BlockStack>
+      <Text>Feature is {active ? "ON" : "OFF"}</Text>
+      <Button onPress={() => setActive(!active)}>Toggle</Button>
+    </BlockStack>
+  );
+}
+```
+
+---
+
+## 10. Backend Communication
+
+Direct database access is BLOCKED from the extension environment.
+
+### Secure Network Calls
+
+1. Retrieve the session token from the `useSessionToken()` hook.
+2. Attach the token to the `Authorization` header as `Bearer <token>`.
+3. Validate the JWT token exclusively on your backend environment before database interaction.
+
+```javascript
+import { useSessionToken } from "@shopify/ui-extensions-react/customer-account";
+
+// In component:
+const { get } = useSessionToken();
+const token = await get();
+
+const response = await fetch("https://myapp.com/api/loyalty", {
+  method: "GET",
+  headers: {
+    "Authorization": `Bearer ${token}`,
+    "Content-Type": "application/json"
+  }
+});
+```
+
+---
+
+## 11. Security Rules (CRITICAL)
+
+### Session Token Flow
+
+1. Extension requests token via `api.sessionToken.get()` (or `useSessionToken`).
+2. Token sent to backend via HTTP authorization header.
+3. Backend verifies JWT using Shopify API secret.
+4. Backend extracts shop and customer context from token claims.
+5. Backend safely processes the request.
+
+### Additional Rules
+
+- **NEVER** expose App Secret, Storefront Access Tokens, or Admin API access tokens directly in the extension bundle.
+- **ALWAYS** validate API payloads and types on the backend.
+- **NEVER** trust client-supplied calculated values. Calculate prices, permissions, and grants strictly on the backend.
+- **MUST** use HTTPS for all network communication paths.
+
+---
+
+## 12. Performance Constraints
+
+- **Bundle Size**: Bundle size MUST remain within Shopify limits and should be minimized. Avoid large dependencies and unnecessary code.
+- **Dependencies**: Minify external standard libraries. Ignore date manipulation libraries (Moment/date-fns), use native `Intl`.
+- **Initialization**: Loading blocking tasks MUST fallback to `Spinner` or `SkeletonText` within 100ms.
+
+---
+
+## 13. UX Rules
+
+- ALWAYS present non-disruptive, contextual integrations.
+- MUST align structurally with native Shopify Customer Account layouts.
+- Modal dialogues MUST be triggered by direct user intent, not automatic lifecycle events.
+- Empty states MUST provide clear next steps.
+
+---
+
+## 14. Error Handling
+
+- Extensions MUST NOT crash the host page.
+- Errors during render or network operations MUST trigger a fallback UI (e.g., a `Banner` component).
+- Retry mechanisms MUST implement exponential backoff.
+
+```javascript
+import { useState, useEffect } from "react";
+import { Banner, Spinner, useSessionToken } from "@shopify/ui-extensions-react/customer-account";
+
+function DataWidget() {
+  const { get } = useSessionToken();
+  const [state, setState] = useState({ data: null, error: false, loading: true });
+
+  useEffect(() => {
+    fetchData(get)
+      .then(data => setState({ data, error: false, loading: false }))
+      .catch(() => setState({ data: null, error: true, loading: false }));
+  }, [get]);
+
+  if (state.loading) return <Spinner />;
+  if (state.error) return <Banner status="critical">Failed to load account data.</Banner>;
+
+  return <WidgetUI data={state.data} />;
+}
+```
+
+---
+
+## 15. Testing Strategy
+
+- **Mock the API Object**: UI testing should mock `api` and custom hooks.
+- **Test Backend Separately**: Unit test your business logic endpoints independently of the UI.
+- **No Real Shopify Calls**: Avoid pinging live Shopify APIs during automated CI test suites.
+
+---
+
+## 16. Limitations
+
+- **NO Admin API Access**: Client environments CANNOT communicate with the Shopify Admin GraphQL API.
+- **Limited Sandbox**: No direct DOM access, `window` access, or `localStorage` reads.
+- **Remote Code**: `eval()` or dynamically fetched executable JS logic is BLOCKED.
+
+---
+
+## 17. Backend Integration Strategy
+
+1. **Proxy Architecture**: The extension exclusively communicates with your deployed application backend.
+2. **Context Decoding**: The backend decodes the Session Token to extract the Shop Domain and Customer ID.
+3. **Data Hydration**: The backend queries the Admin API offline using application credentials, transforms the necessary data payload, and serves it back to the client extension.
+4. **Operation Boundaries**: Mutations (Canceling, Updating) MUST execute strictly server-side post-authorization.
+
+---
+
+## 18. Anti-Patterns (CRITICAL)
+
+### Engineering Anti-Patterns
+- **Importing Polaris components**: INSTANT FAILURE. Bundle will crash runtime.
+- **Executing Admin API queries from the client**: INSTANT FAILURE. Exposes confidential tokens and breaches CORS rules.
+- **Exposing logic trees**: Bundling discounting algorithms or proprietary calculations into the UI extension. MUST be server-side.
+- **Assuming DOM access**: `document.getElementById` or `window.location` calls will crash the unhandled thread line.
+
+### Performance Anti-Patterns
+- **Large dependency imports**: E.g. Lodash, full AWS SDK, heavy UI frameworks.
+- **Multiple API calls on mount**: Waterfall fetching blocks rendering.
+- **Blocking rendering**: Executing computationally expensive ops in the main render cycle.

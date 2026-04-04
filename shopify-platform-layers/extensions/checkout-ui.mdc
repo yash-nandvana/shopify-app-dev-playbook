@@ -1,0 +1,1463 @@
+---
+description: "Complete system for building production-grade Shopify Checkout UI Extensions"
+globs: ["extensions/checkout-ui/**/*.jsx", "extensions/checkout-ui/**/*.js", "extensions/**/shopify.extension.toml"]
+alwaysApply: false
+---
+
+# Checkout UI Extensions — Shopify Extension Architecture
+
+---
+
+## 1. Checkout UI Extension Overview
+
+Checkout UI Extensions are sandboxed UI components that inject into the Shopify checkout flow at defined extension targets. They are the MOST restricted extension surface in the Shopify platform.
+
+### What They Are
+
+- UI extensions that run inside Shopify Checkout at defined targets (shipping, payment, order summary, thank-you, etc.).
+- Built with Shopify's `<s-*>` web components — native checkout elements that inherit the merchant's brand settings.
+- Use Preact as the rendering runtime. MUST import `@shopify/ui-extensions/preact` to register Preact with the extension sandbox.
+- Powered by Remote DOM — extensions do NOT have access to the real checkout DOM.
+- Configured via `shopify.extension.toml`.
+- Scaffolded ALWAYS via Shopify CLI.
+
+### Why They Are Highly Restricted
+
+Checkout is the most security-sensitive and performance-critical surface in Shopify:
+
+1. **Revenue impact** — Any disruption to checkout directly impacts merchant conversion. Every millisecond matters.
+2. **PCI compliance** — Checkout handles payment data. Extensions are isolated from payment information.
+3. **Merchant trust** — The checkout UI MUST render the merchant's own branding. Extensions CANNOT override CSS or visual styles.
+4. **Platform stability** — Extensions run in an isolated sandbox, separate from the checkout page and other extensions.
+
+### Shopify Plus Requirement
+
+Checkout UI extensions for the **information**, **shipping**, and **payment** steps are available ONLY to stores on a **Shopify Plus** plan. Block targets and thank-you targets are available on all plans.
+
+### Platform Constraints
+
+| Capability | Status | Detail |
+|---|---|---|
+| Direct DOM access | BLOCKED | Extensions render via Remote DOM. No access to the real checkout DOM. |
+| Custom CSS | BLOCKED | Cannot override component CSS. All components inherit merchant branding. |
+| Arbitrary HTML | BLOCKED | Cannot render `<script>`, `<iframe>`, `<style>`, or any non-Shopify elements. |
+| Polaris React | NOT SUPPORTED | Polaris (`@shopify/polaris`) does NOT work in checkout extensions. |
+| Admin API | NOT AVAILABLE | Extensions CANNOT access the GraphQL Admin API. |
+| Payment information | NOT ACCESSIBLE | Extensions are isolated from sensitive payment data. |
+| External UI libraries | BLOCKED | No React, Material UI, or Chakra. ONLY `<s-*>` web components. |
+| Bundle size | 64 KB MAX | Compiled bundle limit enforced at deployment. |
+| npm packages | CONSTRAINED | Large libraries exceed the bundle limit. |
+
+---
+
+## 2. Extension Architecture
+
+### 2.1 Entry Point Model
+
+Every Checkout UI Extension module exports a default async function. This function is invoked by Shopify's runtime when the extension target activates.
+
+MUST import `@shopify/ui-extensions/preact` — this registration is REQUIRED for the Preact runtime to work inside the checkout sandbox.
+
+```jsx
+// Extension.jsx
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+
+export default async () => {
+  render(<Extension />, document.body);
+};
+
+function Extension() {
+  return <s-banner>Your extension</s-banner>;
+}
+```
+
+### 2.2 Entry Point Rules
+
+| Rule | Detail |
+|---|---|
+| MUST import `@shopify/ui-extensions/preact` | Registers Preact with the checkout extension runtime. Without this import, rendering fails. |
+| MUST export a default async function | This is the entry point Shopify calls to activate the extension. |
+| MUST call `render()` from `preact` | Mounts the component tree to `document.body`. |
+| MUST render to `document.body` | The sandbox provides `document.body` as the mount target. |
+| NEVER use `ReactDOM.render` or `createRoot` | These are NOT available in the checkout sandbox. |
+
+### 2.3 Extension Lifecycle
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                   SHOPIFY CHECKOUT                       │
+│  Customer reaches a checkout step (shipping, payment)    │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│              TARGET RESOLUTION                           │
+│  Shopify checks registered targets for this step         │
+│  Merchant has installed and placed the extension         │
+│  Isolated sandbox is created for the extension           │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│             EXTENSION INITIALIZATION                     │
+│  Default export async function is invoked                │
+│  Global `shopify` object is injected                     │
+│  Preact runtime is initialized via import                │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│                RENDER PHASE                               │
+│  Preact renders <s-*> components to document.body        │
+│  Remote DOM serializes to checkout host                  │
+│  Extension is visible to the customer                    │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│               INTERACTION PHASE                          │
+│  Customer interacts with extension UI                    │
+│  Shopify APIs provide reactive data (Preact Signals)     │
+│  UI updates automatically as Signal values change        │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 2.4 The Global `shopify` Object
+
+The `shopify` global is injected by the checkout runtime BEFORE your default export executes. It contains all properties and methods available to checkout extensions.
+
+APIs with a `.value` property are **Preact Signals**. Preact will automatically re-render your extension when Signal values change.
+
+| API Category | Properties | Purpose |
+|---|---|---|
+| **Cart** | `shopify.cartLines`, `shopify.cartInstructions` | Current cart contents and instructions |
+| **Cost** | `shopify.cost` | Subtotal, total, shipping, taxes |
+| **Buyer** | `shopify.buyerIdentity` | Customer identity, email, phone |
+| **Shipping** | `shopify.shippingAddress`, `shopify.delivery` | Shipping address and delivery options |
+| **Payments** | `shopify.payments` | Payment method info (limited) |
+| **Discounts** | `shopify.discountCodes`, `shopify.discountAllocations` | Applied discounts |
+| **Gift Cards** | `shopify.giftCards` | Applied gift cards |
+| **Checkout** | `shopify.checkoutToken`, `shopify.note` | Checkout token and order notes |
+| **Shop** | `shopify.shop` | Shop name, primary domain |
+| **Localization** | `shopify.localization` | Language, currency, country |
+| **Attributes** | `shopify.attributes` | Custom cart attributes |
+| **Metafields** | `shopify.metafields` | Extension metafield values |
+| **Settings** | `shopify.settings` | Merchant-configured settings |
+| **Extension** | `shopify.extension` | Extension metadata, editor info |
+| **Analytics** | `shopify.analytics` | Analytics event publishing |
+| **Storage** | `shopify.storage` | Key-value storage for the session |
+| **Session Token** | `shopify.sessionToken` | JWT token for backend authentication |
+| **Customer Privacy** | `shopify.customerPrivacy` | GDPR/privacy consent status |
+| **Auth** | `shopify.auth` | ID token for backend calls |
+
+MUST configure ESLint to recognize the `shopify` global:
+
+```javascript
+// .eslintrc.cjs
+module.exports = {
+  globals: {
+    shopify: "readonly",
+  },
+};
+```
+
+---
+
+## 3. Folder Structure
+
+ALWAYS scaffold via Shopify CLI. NEVER create extension files manually.
+
+```
+extensions/
+  checkout-ui/
+    shopify.extension.toml            # Extension configuration — targets, capabilities, settings
+    Extension.jsx                     # Default entry point (single-target)
+    src/
+      CheckoutBlock.jsx               # Block target entry point
+      ShippingCustomization.jsx       # Shipping target entry point
+      OrderSummaryLine.jsx            # Order summary target entry point
+      ThankYouBanner.jsx              # Thank-you target entry point
+    components/
+      ProductOffer.jsx                # Reusable product offer component
+      DeliveryMessage.jsx             # Reusable delivery message component
+      LoadingState.jsx                # Loading skeleton
+      ErrorBanner.jsx                 # Error fallback UI
+    services/
+      api.js                          # Backend fetch wrapper
+      storefront.js                   # Storefront API query functions
+    locales/
+      en.default.json                 # English translations
+      fr.json                         # French translations
+```
+
+### File Responsibilities
+
+| File/Directory | Purpose | Rules |
+|---|---|---|
+| `shopify.extension.toml` | Extension configuration | MUST exist. Defines targets, capabilities, metafields, settings. |
+| `Extension.jsx` | Default entry point | Single-target extensions use this as the main module. |
+| `src/` | Entry point modules | One file per target for multi-target extensions. Each exports a default async function. |
+| `components/` | Reusable UI pieces | ONLY `<s-*>` checkout components. NO custom HTML. |
+| `services/` | Data access layer | Backend fetch wrappers. NO business logic. |
+| `locales/` | Translation files | MUST include `en.default.json`. All user-facing strings SHOULD be translatable. |
+
+---
+
+## 4. Extension Targets
+
+### 4.1 Target Categories
+
+Extension targets define WHERE in the checkout flow the extension appears. There are two types:
+
+1. **Static targets** — Tied to specific checkout features (contact, shipping, payment). Position is fixed.
+2. **Block targets** — Can display at any point in checkout. Merchant controls placement. ALWAYS render regardless of which checkout features are available.
+
+### 4.2 Checkout Targets
+
+#### Block Targets
+
+| Target | Location | Description |
+|---|---|---|
+| `purchase.checkout.block.render` | Anywhere in checkout | Merchant-placed block. Renders at any checkout step. |
+| `purchase.thank-you.block.render` | Thank-you page | Merchant-placed block on order confirmation. |
+
+#### Navigation
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.actions.render-before` | Before checkout navigation buttons |
+
+#### Contact / Information
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.contact.render-after` | After contact information section |
+| `purchase.thank-you.customer-information.render-after` | After customer info on thank-you page |
+
+#### Shipping
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.delivery-address.render-before` | Before delivery address |
+| `purchase.checkout.delivery-address.render-after` | After delivery address |
+| `purchase.checkout.shipping-option-list.render-before` | Before shipping options list |
+| `purchase.checkout.shipping-option-list.render-after` | After shipping options list |
+| `purchase.checkout.shipping-option-item.render-after` | After each shipping option item |
+| `purchase.checkout.shipping-option-item.details.render` | Inside shipping option item details |
+
+#### Payment
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.payment-method-list.render-before` | Before payment methods |
+| `purchase.checkout.payment-method-list.render-after` | After payment methods |
+
+#### Order Summary
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.cart-line-item.render-after` | After each cart line item |
+| `purchase.checkout.cart-line-list.render-after` | After the cart line list |
+| `purchase.checkout.reductions.render-before` | Before discounts/reductions |
+| `purchase.checkout.reductions.render-after` | After discounts/reductions |
+| `purchase.thank-you.cart-line-item.render-after` | After cart line item on thank-you |
+| `purchase.thank-you.cart-line-list.render-after` | After cart line list on thank-you |
+
+#### Local Pickup
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.pickup-location-list.render-before` | Before pickup locations |
+| `purchase.checkout.pickup-location-list.render-after` | After pickup locations |
+| `purchase.checkout.pickup-location-option-item.render-after` | After each pickup option |
+
+#### Pickup Points
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.pickup-point-list.render-before` | Before pickup points |
+| `purchase.checkout.pickup-point-list.render-after` | After pickup points |
+
+#### Header / Footer
+
+| Target | Location |
+|---|---|
+| `purchase.checkout.header.render-after` | After checkout header |
+| `purchase.checkout.footer.render-after` | After checkout footer |
+| `purchase.thank-you.header.render-after` | After thank-you header |
+| `purchase.thank-you.footer.render-after` | After thank-you footer |
+
+#### Thank-You
+
+| Target | Location |
+|---|---|
+| `purchase.thank-you.announcement.render` | Announcement banner on thank-you page |
+
+#### Address Autocomplete
+
+| Target | Purpose |
+|---|---|
+| `purchase.address-autocomplete.suggest` | Provide address suggestions |
+| `purchase.address-autocomplete.format-suggestion` | Format a selected address suggestion |
+
+### 4.3 Target Configuration
+
+Each target maps to a module in the TOML file:
+
+```toml
+[[extensions.targeting]]
+target = "purchase.checkout.block.render"
+module = "./src/CheckoutBlock.jsx"
+
+[[extensions.targeting]]
+target = "purchase.checkout.shipping-option-list.render-after"
+module = "./src/ShippingCustomization.jsx"
+```
+
+---
+
+## 5. Configuration (TOML)
+
+Every Checkout UI Extension MUST have a `shopify.extension.toml` file.
+
+### 5.1 Base Configuration
+
+```toml
+api_version = "2026-01"
+
+[[extensions]]
+type = "ui_extension"
+name = "Custom Checkout"
+handle = "custom-checkout"
+uid = "custom-checkout-uid"
+description = "Adds product offers and delivery messaging to checkout."
+
+  [[extensions.targeting]]
+  target = "purchase.checkout.block.render"
+  module = "./src/CheckoutBlock.jsx"
+
+  [[extensions.targeting]]
+  target = "purchase.thank-you.block.render"
+  module = "./src/ThankYouBanner.jsx"
+```
+
+### 5.2 Capabilities
+
+Capabilities unlock additional features. They MUST be declared in the TOML file.
+
+```toml
+[extensions.capabilities]
+network_access = true       # Allow fetch() to external URLs
+block_progress = true       # Allow blocking checkout progression
+api_access = true           # Allow Storefront API access
+```
+
+| Capability | Purpose | Default |
+|---|---|---|
+| `network_access` | Enable `fetch()` to your backend or external services | `false` |
+| `block_progress` | Allow the extension to prevent checkout from advancing (validation) | `false` |
+| `api_access` | Enable direct Storefront API queries from the extension | `false` |
+
+### 5.3 Metafield Access
+
+Declare metafields the extension needs to read:
+
+```toml
+[[extensions.metafields]]
+namespace = "custom"
+key = "delivery_instructions"
+
+[[extensions.metafields]]
+namespace = "custom"
+key = "gift_message"
+```
+
+### 5.4 Settings Definition
+
+Define merchant-configurable settings:
+
+```toml
+[extensions.settings]
+
+  [[extensions.settings.fields]]
+  key = "banner_title"
+  type = "single_line_text_field"
+  name = "Banner Title"
+  description = "The heading displayed on the checkout banner."
+
+  [[extensions.settings.fields]]
+  key = "offer_enabled"
+  type = "boolean"
+  name = "Enable Product Offers"
+  description = "Toggle product offer display in checkout."
+```
+
+Access settings in the extension via `shopify.settings.value`:
+
+```jsx
+function Extension() {
+  const bannerTitle = shopify.settings.value?.banner_title ?? "Special Offer";
+  const offerEnabled = shopify.settings.value?.offer_enabled ?? false;
+
+  if (!offerEnabled) return null;
+
+  return (
+    <s-banner heading={bannerTitle}>
+      Check out our featured products!
+    </s-banner>
+  );
+}
+```
+
+### 5.5 Property Rules
+
+| Property | Required | Rules |
+|---|---|---|
+| `api_version` | YES | MUST reflect a supported API version. Versions older than 12 months lose support. |
+| `type` | YES | MUST be `"ui_extension"` for checkout extensions. |
+| `name` | YES | Merchant-facing. 5–30 characters. |
+| `handle` | YES | Internal identifier. IMMUTABLE after first deploy. |
+| `uid` | YES | App-scoped unique ID for tracking deployment state. |
+| `target` | YES | Identifies WHERE in checkout the extension renders. |
+| `module` | YES | Path to the JS file containing the extension entry point. |
+
+---
+
+## 6. UI Component System
+
+Checkout UI Extensions use Shopify's `<s-*>` web components. These are native checkout elements rendered by Shopify — NOT Polaris React components. All components inherit the merchant's branding and styling.
+
+### 6.1 Component Categories
+
+#### Titles & Text
+
+| Component | Purpose |
+|---|---|
+| `<s-heading>` | Section headings |
+| `<s-text>` | Inline text with tone and styling |
+| `<s-paragraph>` | Block-level text |
+| `<s-badge>` | Status indicator |
+| `<s-chip>` | Label/tag display |
+| `<s-abbreviation>` | Abbreviated text with title tooltip |
+| `<s-time>` | Formatted date/time display |
+
+#### Feedback
+
+| Component | Purpose |
+|---|---|
+| `<s-banner>` | Informational/warning/error banner |
+| `<s-spinner>` | Loading state |
+| `<s-progress>` | Progress indicator |
+| `<s-skeleton-paragraph>` | Loading content placeholder |
+| `<s-announcement>` | Announcement text (thank-you target) |
+
+#### Layout & Structure
+
+| Component | Purpose |
+|---|---|
+| `<s-stack>` | Flexbox layout (inline or block direction) |
+| `<s-grid>` | CSS Grid layout |
+| `<s-box>` | Container with padding and background |
+| `<s-section>` | Semantic section grouping with heading |
+| `<s-divider>` | Visual separator |
+| `<s-scroll-box>` | Scrollable container with max height |
+| `<s-query-container>` | Container query wrapper |
+
+#### Actions
+
+| Component | Purpose |
+|---|---|
+| `<s-button>` | Primary action trigger |
+| `<s-press-button>` | Toggle/press button |
+| `<s-link>` | Navigation link |
+| `<s-clickable>` | Generic clickable area |
+| `<s-clickable-chip>` | Removable tag/chip |
+
+#### Forms
+
+| Component | Purpose |
+|---|---|
+| `<s-form>` | Form wrapper |
+| `<s-text-field>` | Single-line text input |
+| `<s-text-area>` | Multi-line text input |
+| `<s-number-field>` | Numeric input |
+| `<s-money-field>` | Currency input |
+| `<s-email-field>` | Email input |
+| `<s-phone-field>` | Phone number input |
+| `<s-password-field>` | Password input |
+| `<s-url-field>` | URL input |
+| `<s-date-field>` | Date input |
+| `<s-date-picker>` | Calendar date picker |
+| `<s-select>` | Dropdown selection |
+| `<s-checkbox>` | Checkbox input |
+| `<s-switch>` | Toggle switch |
+| `<s-choice-list>` | Radio/checkbox group |
+| `<s-consent-checkbox>` | Marketing consent checkbox |
+| `<s-consent-phone-field>` | Marketing consent phone field |
+| `<s-drop-zone>` | File upload area |
+
+#### Media
+
+| Component | Purpose |
+|---|---|
+| `<s-image>` | Image display |
+| `<s-product-thumbnail>` | Product image thumbnail |
+| `<s-icon>` | System icon |
+| `<s-payment-icon>` | Payment method icon (visa, mastercard, etc.) |
+
+#### Overlays
+
+| Component | Purpose |
+|---|---|
+| `<s-modal>` | Modal dialog |
+| `<s-popover>` | Popover tooltip |
+| `<s-sheet>` | Bottom sheet overlay |
+| `<s-tooltip>` | Hover tooltip |
+
+#### Data Display
+
+| Component | Purpose |
+|---|---|
+| `<s-ordered-list>` | Numbered list |
+| `<s-unordered-list>` | Bulleted list |
+| `<s-list-item>` | List item |
+| `<s-details>` | Expandable details section |
+
+#### Other
+
+| Component | Purpose |
+|---|---|
+| `<s-qr-code>` | QR code display |
+| `<s-map>` | Interactive map |
+| `<s-clipboard-item>` | Copy-to-clipboard content |
+
+### 6.2 Layout Patterns
+
+#### Block Extension Layout
+
+```jsx
+function CheckoutBlock() {
+  return (
+    <s-section heading="Free Shipping">
+      <s-stack direction="block" gap="base">
+        <s-banner heading="Almost there!" tone="info">
+          Add $15.00 more to qualify for free shipping.
+        </s-banner>
+        <s-progress value={0.7} max={1} tone="auto" />
+      </s-stack>
+    </s-section>
+  );
+}
+```
+
+#### Cart Line Item Extension
+
+```jsx
+function CartLineOffer() {
+  return (
+    <s-stack direction="inline" gap="base" align-items="center">
+      <s-product-thumbnail src="https://cdn.shopify.com/product.png" size="small" />
+      <s-stack direction="block" gap="tight">
+        <s-text type="strong">Add gift wrapping?</s-text>
+        <s-text type="small" tone="subdued">$5.00</s-text>
+      </s-stack>
+      <s-button tone="auto" variant="auto">Add</s-button>
+    </s-stack>
+  );
+}
+```
+
+---
+
+## 7. Data Access Model
+
+### 7.1 Available Data Sources
+
+Checkout extensions access data through THREE channels ONLY:
+
+| Source | Mechanism | Purpose |
+|---|---|---|
+| **Shopify Global APIs** | `shopify.*` Preact Signals | Checkout state, cart, customer, cost, delivery |
+| **Storefront API** | `shopify.query()` (requires `api_access` capability) | Product catalog, collection data, inventory |
+| **App Backend** | `fetch()` (requires `network_access` capability) | Custom business logic, app-specific data |
+
+### 7.2 Shopify Global APIs (Preact Signals)
+
+The `shopify` object exposes checkout data as Preact Signals. Accessing `.value` inside a Preact component automatically subscribes to changes.
+
+```jsx
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+
+export default async () => {
+  render(<Extension />, document.body);
+};
+
+function Extension() {
+  // Accessing .value subscribes to changes — auto re-renders
+  const lines = shopify.cartLines.value;
+  const total = shopify.cost.value?.totalAmount;
+  const country = shopify.shippingAddress.value?.countryCode;
+
+  if (!lines || lines.length === 0) {
+    return null;
+  }
+
+  return (
+    <s-section heading="Order Summary">
+      <s-stack direction="block" gap="base">
+        <s-text>
+          {lines.length} item{lines.length > 1 ? "s" : ""} in your cart
+        </s-text>
+        {country && (
+          <s-text tone="subdued">Shipping to: {country}</s-text>
+        )}
+        {total && (
+          <s-text type="strong">
+            Total: {total.currencyCode} {total.amount}
+          </s-text>
+        )}
+      </s-stack>
+    </s-section>
+  );
+}
+```
+
+### 7.3 Storefront API Access
+
+Extensions CAN query the Storefront API to access product catalog data. REQUIRES `api_access = true` in TOML capabilities.
+
+```jsx
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+import { useState, useEffect } from "preact/hooks";
+
+export default async () => {
+  render(<ProductRecommendation />, document.body);
+};
+
+function ProductRecommendation() {
+  const [product, setProduct] = useState(null);
+
+  useEffect(() => {
+    async function fetchProduct() {
+      try {
+        const { data } = await shopify.query(
+          `query GetProduct($id: ID!) {
+            product(id: $id) {
+              title
+              images(first: 1) {
+                edges {
+                  node { url altText }
+                }
+              }
+              variants(first: 1) {
+                edges {
+                  node { price { amount currencyCode } }
+                }
+              }
+            }
+          }`,
+          { variables: { id: "gid://shopify/Product/123456789" } }
+        );
+        setProduct(data?.product);
+      } catch (err) {
+        // Silently fail — do not block checkout
+      }
+    }
+    fetchProduct();
+  }, []);
+
+  if (!product) return null;
+
+  const imageUrl = product.images.edges[0]?.node.url;
+  const price = product.variants.edges[0]?.node.price;
+
+  return (
+    <s-section heading="You might also like">
+      <s-stack direction="inline" gap="base" align-items="center">
+        {imageUrl && <s-product-thumbnail src={imageUrl} size="small" />}
+        <s-stack direction="block" gap="tight">
+          <s-text type="strong">{product.title}</s-text>
+          {price && (
+            <s-text type="small" tone="subdued">
+              {price.currencyCode} {price.amount}
+            </s-text>
+          )}
+        </s-stack>
+      </s-stack>
+    </s-section>
+  );
+}
+```
+
+### 7.4 Data Access Rules
+
+| Rule | Detail |
+|---|---|
+| NO Admin API access | Extensions CANNOT query the Admin API. Use Storefront API or backend proxy. |
+| NO database access | Extensions are client-side. All database operations go through your backend. |
+| Storefront API requires capability | MUST set `api_access = true` in TOML capabilities. |
+| Network access requires capability | MUST set `network_access = true` to use `fetch()` for external URLs. |
+| Signals auto-update | Accessing `.value` in a Preact component creates a reactive subscription. |
+
+---
+
+## 8. State Management
+
+### 8.1 Rules
+
+1. **Preact hooks and Signals ONLY.** Use `useState`, `useEffect`, `useCallback` from `preact/hooks`. Shopify APIs are Preact Signals — access `.value` for reactive updates.
+2. **No global state libraries.** NEVER use Redux, Zustand, Jotai, or MobX. They bloat the bundle and are unnecessary.
+3. **Minimal local state.** Keep state close to where it is consumed. Lift state ONLY when sibling components need shared data.
+4. **Extensions are ephemeral.** State resets when the customer navigates between checkout steps. Use `shopify.storage` for session-persistent data.
+5. **Derived state over stored state.** Compute values from Signals and existing state instead of duplicating.
+
+### 8.2 Preact Signals (Shopify APIs)
+
+Shopify checkout APIs expose data as Preact Signals. Preact automatically re-renders components when Signal values change.
+
+```jsx
+function ShippingRestriction() {
+  // shopify.shippingAddress is a Signal — .value triggers re-render on change
+  const address = shopify.shippingAddress.value;
+
+  if (!address) {
+    return null;
+  }
+
+  if (address.countryCode !== "CA" && address.countryCode !== "US") {
+    return (
+      <s-banner tone="warning">
+        We currently ship to Canada and the US only.
+      </s-banner>
+    );
+  }
+
+  return null;
+}
+```
+
+### 8.3 Local State with Preact Hooks
+
+```jsx
+import { useState, useCallback } from "preact/hooks";
+
+function GiftMessageForm() {
+  const [message, setMessage] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  const handleSave = useCallback(async () => {
+    try {
+      await shopify.attributes.update([
+        { key: "gift_message", value: message },
+      ]);
+      setSaved(true);
+    } catch (err) {
+      // Handle silently — do not block checkout
+    }
+  }, [message]);
+
+  return (
+    <s-section heading="Gift Message">
+      <s-stack direction="block" gap="base">
+        <s-text-area
+          label="Add a gift message"
+          name="gift_message"
+          value={message}
+          onInput={(e) => setMessage(e.target.value)}
+          rows={3}
+        />
+        {saved && (
+          <s-banner tone="success">Gift message saved!</s-banner>
+        )}
+        <s-button onClick={handleSave}>Save Message</s-button>
+      </s-stack>
+    </s-section>
+  );
+}
+```
+
+### 8.4 Session Storage
+
+Use `shopify.storage` to persist data within the checkout session:
+
+```jsx
+async function saveToStorage(key, value) {
+  await shopify.storage.update([{ key, value: JSON.stringify(value) }]);
+}
+
+async function readFromStorage(key) {
+  const data = shopify.storage.value;
+  const item = data?.find((entry) => entry.key === key);
+  return item ? JSON.parse(item.value) : null;
+}
+```
+
+---
+
+## 9. Backend Communication
+
+### 9.1 When Backend Calls Are Required
+
+| Scenario | Backend Required? |
+|---|---|
+| Custom business logic or validation | YES |
+| App-specific data (loyalty points, custom pricing) | YES |
+| Third-party integrations (CRM, ERP) | YES |
+| Product catalog queries | NO — Use Storefront API |
+| Checkout state access | NO — Use `shopify.*` Signals |
+| Cart attribute updates | NO — Use `shopify.attributes.update()` |
+
+### 9.2 Network Access Requirement
+
+Backend calls require the `network_access` capability in TOML:
+
+```toml
+[extensions.capabilities]
+network_access = true
+```
+
+### 9.3 Secure Backend Fetch
+
+Use `shopify.sessionToken` to authenticate backend requests. The session token is a JWT signed by Shopify.
+
+```jsx
+// services/api.js
+
+/**
+ * Fetch data from the app backend with session token authentication.
+ * @param {string} path - Relative or absolute URL
+ * @param {RequestInit} [options] - Fetch options
+ * @returns {Promise<any>}
+ */
+async function apiFetch(path, options = {}) {
+  const token = await shopify.sessionToken.get();
+
+  const res = await fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      ...options.headers,
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Backend error: ${res.status}`);
+  }
+
+  return res.json();
+}
+
+export async function getLoyaltyPoints(customerId) {
+  return apiFetch(`/api/loyalty/${customerId}/points`);
+}
+
+export async function validateDiscount(code) {
+  return apiFetch("/api/discounts/validate", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+```
+
+### 9.4 Backend Communication Rules
+
+| Rule | Detail |
+|---|---|
+| MUST enable `network_access` capability | `fetch()` to external URLs is blocked without this capability. |
+| ALWAYS authenticate with session token | Use `shopify.sessionToken.get()` to obtain a JWT for backend calls. |
+| NEVER hardcode tokens or secrets | Extensions are client-side. All code is inspectable. |
+| Backend MUST validate session tokens | Verify the JWT signature using Shopify's public keys. |
+| ALWAYS handle failures gracefully | Network errors MUST NOT block checkout progression. |
+| Keep requests minimal | Every network call adds latency to the checkout experience. |
+
+---
+
+## 10. Performance Constraints
+
+### 10.1 Bundle Size
+
+The compiled UI extension bundle MUST NOT exceed **64 KB**. Shopify enforces this at deployment. Exceeding the limit blocks deployment.
+
+In checkout, performance is MORE critical than in the Admin. Every millisecond impacts conversion rate.
+
+### 10.2 Performance Rules
+
+| Rule | Rationale |
+|---|---|
+| Keep bundle well under 64 KB | Checkout loads on every purchase. Bundle size directly affects page speed. |
+| NEVER import large libraries | lodash (~70 KB), moment (~67 KB), axios (~13 KB) consume the entire budget. |
+| Use named imports only | `import { render } from "preact"` — enables tree-shaking. |
+| Minimize async operations | Every `fetch()` or `shopify.query()` adds network latency to checkout. |
+| Pre-compute values where possible | Avoid heavy computation in render functions. |
+| Use Preact Signals for reactivity | Signals provide fine-grained updates — more efficient than `useState` for checkout data. |
+| Show loading states immediately | Use `<s-skeleton-paragraph>` or `<s-spinner>` during data fetches. |
+| Clean up effects | ALWAYS return cleanup functions from `useEffect` to prevent memory leaks. |
+| Avoid synchronous heavy computation | Blocks the rendering thread in the checkout sandbox. |
+| Use native APIs | `Intl.DateTimeFormat`, `Intl.NumberFormat`, native `fetch` — zero bundle cost. |
+
+### 10.3 Bundle Analysis
+
+```bash
+cd extensions/checkout-ui
+npx esbuild Extension.jsx --bundle --minify --outfile=out.js --analyze
+```
+
+### 10.4 Import Rules
+
+```jsx
+// ✅ CORRECT — Minimal named imports
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+import { useState, useEffect } from "preact/hooks";
+
+// ❌ WRONG — Full library imports
+import * as Preact from "preact";
+import _ from "lodash";
+import axios from "axios";
+```
+
+---
+
+## 11. Security Rules
+
+### 11.1 Strict Rules
+
+| Rule | Detail |
+|---|---|
+| NEVER embed API tokens or secrets | Extensions are client-side. All code is inspectable by anyone. |
+| NEVER store sensitive data in state | State is ephemeral and potentially inspectable. |
+| NEVER access or attempt to access payment information | PCI compliance — extensions are isolated from payment data. |
+| ALWAYS authenticate backend calls with session tokens | Use `shopify.sessionToken.get()` for JWT-based auth. |
+| Backend MUST validate session tokens | Verify JWT signature, expiry, and audience on every request. |
+| NEVER trust extension input on the backend | ALWAYS validate and sanitize server-side. |
+| NEVER use `eval()`, `Function()`, or `innerHTML` | XSS vectors. Not available in the sandbox. |
+| ALWAYS use HTTPS for external requests | No exceptions. |
+| NEVER expose internal IDs or database schemas | Only send display-safe data to the extension. |
+
+### 11.2 Session Token Verification (Backend)
+
+```javascript
+// Backend — verify Shopify session token
+import { shopifyApi } from "@shopify/shopify-api";
+
+async function verifySessionToken(token) {
+  try {
+    const payload = await shopify.auth.verifySessionToken(token);
+    return {
+      valid: true,
+      shop: payload.iss.replace("https://", "").replace(".myshopify.com/admin", ""),
+    };
+  } catch (err) {
+    return { valid: false, shop: null };
+  }
+}
+```
+
+---
+
+## 12. UX Rules
+
+### 12.1 Mandatory Patterns
+
+| Rule | Detail |
+|---|---|
+| NEVER disrupt the checkout flow | Extension failures MUST NOT prevent purchase completion. |
+| ALWAYS render minimal UI | Checkout is about completing a purchase. Extensions are supplementary. |
+| ALWAYS show loading states | `<s-spinner>` or `<s-skeleton-paragraph>` during async operations. |
+| NEVER show raw error messages to customers | Display friendly, actionable messages only. |
+| ALWAYS inherit merchant branding | Components automatically inherit styles — NEVER override. |
+| Keep interactions optional | Customers MUST be able to complete checkout without interacting with your extension. |
+| Respect the checkout context | An extension at the shipping step should relate to shipping. |
+| NEVER add friction to the purchase flow | No unnecessary form fields, popups, or modals that delay completion. |
+| Use appropriate tones on banners | `info` for informational, `warning` for warnings, `critical` for errors. |
+| Provide clear calls-to-action | Button text MUST describe what happens: "Add Gift Wrap" not "Submit". |
+
+### 12.2 Conditional Rendering
+
+Extensions SHOULD render conditionally based on checkout context:
+
+```jsx
+function ConditionalOffer() {
+  const lines = shopify.cartLines.value;
+  const total = shopify.cost.value?.subtotalAmount;
+
+  // Only show if cart has items and subtotal is above threshold
+  if (!lines || lines.length === 0) return null;
+  if (!total || parseFloat(total.amount) < 50) return null;
+
+  return (
+    <s-banner heading="Free gift!" tone="info">
+      You qualify for a free sample with your order.
+    </s-banner>
+  );
+}
+```
+
+---
+
+## 13. Error Handling
+
+### 13.1 Rules
+
+1. **NEVER let extension errors block checkout.** This is the MOST important rule. If your extension crashes, the customer MUST still be able to complete their purchase.
+2. **ALWAYS wrap async operations in try/catch.** Every `fetch`, every `shopify.query`, every Signal access.
+3. **ALWAYS fail silently or with minimal UI.** A broken extension should render nothing or a non-disruptive banner.
+4. **NEVER show technical error details to customers.** "Something went wrong" is acceptable. Stack traces are NOT.
+5. **Log errors to your backend.** The checkout sandbox has no persistent logging.
+
+### 13.2 Graceful Failure Pattern
+
+```jsx
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+import { useState, useEffect } from "preact/hooks";
+
+export default async () => {
+  render(<SafeExtension />, document.body);
+};
+
+function SafeExtension() {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    async function load() {
+      try {
+        const token = await shopify.sessionToken.get();
+        const res = await fetch("/api/checkout/offer", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        if (!res.ok) throw new Error("fetch failed");
+
+        const result = await res.json();
+        setData(result);
+      } catch (err) {
+        // NEVER block checkout — fail silently
+        setError(true);
+      }
+    }
+    load();
+  }, []);
+
+  // On error: render nothing. Do NOT disrupt checkout.
+  if (error) return null;
+
+  // While loading: show minimal skeleton
+  if (!data) {
+    return <s-skeleton-paragraph content="Loading offer..." />;
+  }
+
+  return (
+    <s-section heading={data.title}>
+      <s-text>{data.description}</s-text>
+    </s-section>
+  );
+}
+```
+
+### 13.3 Checkout Validation (Block Progress)
+
+Extensions with `block_progress = true` capability can prevent checkout from advancing. Use this for input validation ONLY.
+
+```jsx
+function DeliveryInstructions() {
+  const [instructions, setInstructions] = useState("");
+  const [validationError, setValidationError] = useState(null);
+
+  // Subscribe to buyer journey events
+  useEffect(() => {
+    const unsubscribe = shopify.buyerJourney.subscribe("completed", () => {
+      // Validate before checkout completes
+      if (instructions.length > 0 && instructions.length < 10) {
+        setValidationError("Instructions must be at least 10 characters.");
+        return { behavior: "block", reason: "Invalid delivery instructions" };
+      }
+      setValidationError(null);
+      return { behavior: "allow" };
+    });
+
+    return unsubscribe;
+  }, [instructions]);
+
+  return (
+    <s-section heading="Delivery Instructions">
+      <s-stack direction="block" gap="base">
+        <s-text-area
+          label="Special instructions"
+          name="delivery_instructions"
+          value={instructions}
+          onInput={(e) => setInstructions(e.target.value)}
+          rows={3}
+        />
+        {validationError && (
+          <s-banner tone="critical">{validationError}</s-banner>
+        )}
+      </s-stack>
+    </s-section>
+  );
+}
+```
+
+---
+
+## 14. Limitations
+
+These constraints are PLATFORM-ENFORCED. They CANNOT be worked around.
+
+### 14.1 API Limitations
+
+| Limitation | Detail |
+|---|---|
+| No Admin API access | Extensions CANNOT query the GraphQL Admin API. Use Storefront API or backend proxy. |
+| No direct database access | All data operations go through your backend or Shopify APIs. |
+| Storefront API requires capability | MUST enable `api_access = true` in TOML. |
+| Network access requires capability | MUST enable `network_access = true` in TOML. |
+| Limited global web APIs | Many browser APIs (`localStorage`, `WebSocket`, `Web Workers`) are unavailable or restricted. |
+| Session token only (no ID tokens like Admin) | Checkout uses `shopify.sessionToken.get()`, NOT `shopify.auth.idToken()`. |
+
+### 14.2 UI Limitations
+
+| Limitation | Detail |
+|---|---|
+| `<s-*>` web components ONLY | No custom HTML, no `<div>`, no `<span>`, no `<script>`. |
+| No CSS override | Components inherit merchant branding. Cannot change colors, fonts, or spacing beyond component props. |
+| No arbitrary HTML injection | Cannot render `<iframe>`, `<script>`, `<style>`, or `<link>` elements. |
+| No direct DOM manipulation | `document.querySelector()`, `document.createElement()` do NOT work as expected. |
+| No Polaris | `@shopify/polaris` does NOT work in the checkout sandbox. |
+
+### 14.3 Bundle Limitations
+
+| Limitation | Detail |
+|---|---|
+| 64 KB compiled bundle limit | Enforced at deployment. Plan dependencies carefully. |
+| No dynamic imports | All code MUST be in the static bundle. |
+| Preact only | `react` and `react-dom` are NOT available. |
+| MUST import `@shopify/ui-extensions/preact` | Registers Preact with the checkout runtime. Without it, rendering fails. |
+
+### 14.4 Checkout Flow Limitations
+
+| Limitation | Detail |
+|---|---|
+| Extensions are step-scoped | State resets when customer navigates between checkout steps. |
+| No routing | Extensions are single-view per target. No client-side routing. |
+| No page manipulation | Cannot modify checkout URLs, redirect customers, or access the checkout page itself. |
+| Blocking requires capability | MUST have `block_progress = true` to prevent checkout advancement. |
+| Shopify Plus for step targets | Information, shipping, and payment targets require Shopify Plus. |
+
+---
+
+## 15. Backend Integration Strategy
+
+### 15.1 When Backend Is Required
+
+| Use Case | Checkout API? | Backend? |
+|---|---|---|
+| Read cart contents | `shopify.cartLines` | NO |
+| Read shipping address | `shopify.shippingAddress` | NO |
+| Read order total | `shopify.cost` | NO |
+| Query product catalog | `shopify.query()` (Storefront API) | NO |
+| Custom business logic | — | YES |
+| Loyalty points, custom pricing | — | YES |
+| Third-party CRM/ERP integration | — | YES |
+| Complex validation rules | — | YES |
+| Data persistence beyond session | — | YES |
+| Inventory checks with business rules | — | YES |
+
+### 15.2 Request Flow
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ CHECKOUT EXTENSION (thin UI layer)                               │
+│                                                                  │
+│  1. Read checkout state from shopify.* Signals                  │
+│  2. Get session token via shopify.sessionToken.get()            │
+│  3. Send fetch() to backend with Bearer token                   │
+│  4. Handle response — update UI or fail silently                │
+└──────────────────────┬───────────────────────────────────────────┘
+                       │
+┌──────────────────────▼───────────────────────────────────────────┐
+│ APP BACKEND (business logic owner)                               │
+│                                                                  │
+│  1. Verify session token JWT                                    │
+│  2. Extract shop + customer context from token claims           │
+│  3. Execute business logic                                      │
+│  4. Return minimal, display-safe JSON response                  │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+### 15.3 API Design for Checkout Extensions
+
+| Rule | Detail |
+|---|---|
+| Return ONLY display-safe data | No internal IDs, no secrets, no raw database rows. |
+| Keep payloads small | Every byte adds checkout latency. |
+| Respond fast (<200ms target) | Slow responses degrade checkout experience. |
+| Include error fields in response | `{ success: boolean, data: {}, error: { message: string } }` |
+| Support graceful degradation | If backend is down, extension should render nothing — not block checkout. |
+
+---
+
+## 16. Anti-Patterns
+
+### 16.1 NEVER Do These
+
+| Anti-Pattern | Why It Fails | Correct Approach |
+|---|---|---|
+| Importing `@shopify/polaris` | Polaris does NOT work in the checkout sandbox | Use `<s-*>` web components |
+| Importing `react` / `react-dom` | Not available in the checkout runtime | Use `preact` and `preact/hooks` |
+| Forgetting `import "@shopify/ui-extensions/preact"` | Preact runtime is not registered — rendering fails | ALWAYS include this import |
+| Calling the Admin API from the extension | Admin API is NOT available in checkout | Use Storefront API or backend proxy |
+| Embedding API tokens in source code | Tokens are visible in client code | Use `shopify.sessionToken.get()` |
+| Installing lodash, moment, axios | Exceeds 64 KB bundle limit | Use native JS, native `fetch`, `Intl` APIs |
+| Blocking checkout on extension failure | Prevents customers from completing purchases | ALWAYS fail silently — render nothing on error |
+| Heavy UI that dominates checkout | Distracts from purchase completion | Keep UI minimal and supplementary |
+| Complex multi-step forms | Adds friction to the checkout flow | Use your embedded app for complex workflows |
+| Using `fetch()` without `network_access` capability | Fetch to external URLs is blocked | Enable `network_access = true` in TOML |
+| Storing sensitive data in extension state | State is ephemeral and inspectable | Use backend for sensitive data |
+| Using `document.createElement()` or DOM manipulation | Does not work in the Remote DOM sandbox | Use Preact JSX with `<s-*>` components |
+| Skipping loading states | Empty UI confuses customers during async loads | ALWAYS show `<s-spinner>` or `<s-skeleton-paragraph>` |
+| Using `useContext` or external state libraries | Unnecessary complexity, bloats bundle | Use `useState` or Preact Signals |
+| Not cleaning up `useEffect` subscriptions | Memory leaks across step navigations | ALWAYS return cleanup functions |
+| Creating extension directories manually | Missing required config scaffolding | ALWAYS use `shopify app generate extension` |
+
+---
+
+## 17. CLI Scaffolding Commands
+
+ALWAYS scaffold via Shopify CLI. NEVER create extension files manually.
+
+### Checkout UI Extension
+
+```bash
+shopify app generate extension --template checkout_ui --name my-checkout-extension
+```
+
+### Deploy
+
+```bash
+cd my-app
+npm run deploy
+```
+
+---
+
+## 18. Complete Extension Examples
+
+### 18.1 Free Shipping Progress (Block Target)
+
+```jsx
+// extensions/checkout-ui/src/CheckoutBlock.jsx
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+
+export default async () => {
+  render(<FreeShippingProgress />, document.body);
+};
+
+function FreeShippingProgress() {
+  const cost = shopify.cost.value;
+  const subtotal = cost?.subtotalAmount;
+
+  if (!subtotal) return null;
+
+  const threshold = 75;
+  const current = parseFloat(subtotal.amount);
+  const remaining = threshold - current;
+  const progress = Math.min(current / threshold, 1);
+
+  if (remaining <= 0) {
+    return (
+      <s-banner heading="Free Shipping!" tone="success">
+        You've qualified for free shipping on this order.
+      </s-banner>
+    );
+  }
+
+  return (
+    <s-section heading="Free Shipping Progress">
+      <s-stack direction="block" gap="base">
+        <s-progress value={progress} max={1} tone="auto" />
+        <s-text>
+          Add {subtotal.currencyCode} {remaining.toFixed(2)} more to qualify for free shipping.
+        </s-text>
+      </s-stack>
+    </s-section>
+  );
+}
+```
+
+### 18.2 Delivery Instructions (Shipping Target with Backend)
+
+```jsx
+// extensions/checkout-ui/src/DeliveryNote.jsx
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+import { useState, useCallback } from "preact/hooks";
+
+export default async () => {
+  render(<DeliveryNote />, document.body);
+};
+
+function DeliveryNote() {
+  const [note, setNote] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState(false);
+
+  const handleSave = useCallback(async () => {
+    try {
+      const token = await shopify.sessionToken.get();
+      const res = await fetch("/api/checkout/delivery-note", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          note,
+          checkoutToken: shopify.checkoutToken.value,
+        }),
+      });
+
+      if (!res.ok) throw new Error("Save failed");
+
+      setSaved(true);
+      setError(false);
+    } catch (err) {
+      setError(true);
+      // Do NOT block checkout — this is optional
+    }
+  }, [note]);
+
+  return (
+    <s-section heading="Delivery Instructions">
+      <s-stack direction="block" gap="base">
+        <s-text-area
+          label="Special delivery instructions"
+          name="delivery_note"
+          value={note}
+          onInput={(e) => {
+            setNote(e.target.value);
+            setSaved(false);
+          }}
+          rows={3}
+        />
+        {error && (
+          <s-banner tone="warning">
+            Could not save instructions. You can still complete your order.
+          </s-banner>
+        )}
+        {saved && (
+          <s-banner tone="success">Instructions saved!</s-banner>
+        )}
+        <s-button onClick={handleSave} disabled={!note.trim()}>
+          Save Instructions
+        </s-button>
+      </s-stack>
+    </s-section>
+  );
+}
+```
+
+### 18.3 Thank-You Page Announcement
+
+```jsx
+// extensions/checkout-ui/src/ThankYouAnnouncement.jsx
+import "@shopify/ui-extensions/preact";
+import { render } from "preact";
+
+export default async () => {
+  render(<ThankYou />, document.body);
+};
+
+function ThankYou() {
+  const order = shopify.order.value;
+
+  if (!order) return null;
+
+  return (
+    <s-announcement>
+      <s-stack direction="block" gap="base">
+        <s-heading>Thank you for your order!</s-heading>
+        <s-text>
+          Your order confirmation number is {order.confirmationNumber}.
+          We'll send shipping updates to your email.
+        </s-text>
+      </s-stack>
+    </s-announcement>
+  );
+}
+```
+
+### 18.4 Multi-Target TOML Configuration
+
+```toml
+api_version = "2026-01"
+
+[[extensions]]
+type = "ui_extension"
+name = "Checkout Enhancements"
+handle = "checkout-enhancements"
+uid = "checkout-enhancements-uid"
+description = "Free shipping progress, delivery notes, and thank-you messaging."
+
+  [extensions.capabilities]
+  network_access = true
+  api_access = true
+
+  [[extensions.targeting]]
+  target = "purchase.checkout.block.render"
+  module = "./src/CheckoutBlock.jsx"
+
+  [[extensions.targeting]]
+  target = "purchase.checkout.delivery-address.render-after"
+  module = "./src/DeliveryNote.jsx"
+
+  [[extensions.targeting]]
+  target = "purchase.thank-you.announcement.render"
+  module = "./src/ThankYouAnnouncement.jsx"
+
+  [[extensions.metafields]]
+  namespace = "custom"
+  key = "delivery_instructions"
+
+  [extensions.settings]
+
+    [[extensions.settings.fields]]
+    key = "free_shipping_threshold"
+    type = "number_integer"
+    name = "Free Shipping Threshold"
+    description = "Minimum order amount for free shipping (in store currency)."
+
+    [[extensions.settings.fields]]
+    key = "show_delivery_notes"
+    type = "boolean"
+    name = "Enable Delivery Notes"
+    description = "Allow customers to add delivery instructions."
+```
+
+---
+
+## 19. Deployment Checklist
+
+Before deploying ANY Checkout UI Extension:
+
+- [ ] Bundle size is under 64 KB compiled
+- [ ] All targets are correctly defined in `shopify.extension.toml`
+- [ ] `api_version` reflects a current, supported version
+- [ ] `import "@shopify/ui-extensions/preact"` is present in every entry point
+- [ ] All required capabilities are declared (`network_access`, `block_progress`, `api_access`)
+- [ ] Extension NEVER blocks checkout on failure — errors fail silently
+- [ ] Loading states exist for all async operations
+- [ ] Error handling wraps every async call in try/catch
+- [ ] No API tokens or secrets are embedded in source code
+- [ ] Backend calls use `shopify.sessionToken.get()` for authentication
+- [ ] Backend validates session token JWT on every request
+- [ ] ESLint is configured with `shopify: "readonly"` global
+- [ ] Extension was scaffolded via Shopify CLI
+- [ ] UI is minimal and does not disrupt the checkout flow
+- [ ] Customer can always complete checkout without extension interaction
+- [ ] Shopify Plus requirement is verified for step-specific targets
+- [ ] All user-facing strings use translation keys where possible
+- [ ] Metafield access is declared in TOML for any metafields read
+- [ ] Settings are defined in TOML for any merchant-configurable values
