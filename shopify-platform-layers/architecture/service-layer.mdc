@@ -1,0 +1,1338 @@
+---
+description: "Production-grade service-layer architecture for Shopify app development"
+globs: ["app/services/**/*", "app/routes/**/*", "app/db/**/*", "app/graphql/**/*"]
+alwaysApply: false
+---
+
+# Service Layer Architecture — Shopify App Standard
+
+---
+
+## 1. Service Layer Principles
+
+### Immutable Rules
+
+1. **Loader/action MUST NOT contain business logic** — they authenticate, call services, and return responses
+2. **ALL business logic MUST exist in the service layer** — calculations, rules, orchestration, transformations
+3. **Services MUST be reusable** — multiple routes, webhooks, and jobs MUST be able to call the same service
+4. **Services MUST be stateless** — no in-memory state, no closures over request objects, no singletons holding data
+5. **Services MUST accept explicit context** — `admin`, `shop`, and validated input as parameters
+6. **Services MUST NOT import from routes, components, or hooks** — dependency flows one direction only
+7. **Services MUST NOT return HTTP responses** — they return data objects or throw `AppError`
+8. **Services MUST NOT know about UI** — no Polaris imports, no toast calls, no banner rendering
+
+### The Law
+
+```
+Routes are THIN.  Services are THICK.
+Routes DELEGATE.  Services DECIDE.
+Routes FORMAT.    Services COMPUTE.
+```
+
+---
+
+## 2. Service Layer Role in Architecture
+
+### Dependency Flow
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                     ROUTE LAYER                          │
+│  loader({ request }) / action({ request })               │
+│  ┌─────────────────────────────────────────────────────┐ │
+│  │ 1. Authenticate request                             │ │
+│  │ 2. Validate input (via validators/)                 │ │
+│  │ 3. Call service function                            │ │
+│  │ 4. Return data() or redirect()                      │ │
+│  └──────────────────────┬──────────────────────────────┘ │
+└─────────────────────────┼────────────────────────────────┘
+                          │
+                          ▼
+┌─────────────────────────────────────────────────────────┐
+│                    SERVICE LAYER                         │
+│  ProductService / OrderService / BillingService          │
+│  ┌─────────────────────────────────────────────────────┐ │
+│  │ 1. Enforce business rules                           │ │
+│  │ 2. Orchestrate data operations                      │ │
+│  │ 3. Call GraphQL layer for Shopify API               │ │
+│  │ 4. Call DB layer for local persistence              │ │
+│  │ 5. Call other services for cross-domain logic       │ │
+│  │ 6. Throw AppError on failure                        │ │
+│  └──────────┬──────────────────────┬───────────────────┘ │
+└─────────────┼──────────────────────┼─────────────────────┘
+              │                      │
+              ▼                      ▼
+┌─────────────────────┐  ┌─────────────────────┐
+│   GRAPHQL LAYER     │  │     DB LAYER        │
+│  queries/           │  │  product.db.js      │
+│  mutations/         │  │  order.db.js        │
+│  fragments/         │  │  shop.db.js         │
+└─────────────────────┘  └─────────────────────┘
+```
+
+### Responsibility Matrix
+
+| Layer | Responsibility | Examples |
+|-------|---------------|----------|
+| **Route** | Authentication, validation, response formatting | `authenticate()`, `schema.safeParse()`, `data()` |
+| **Service** | Business logic, orchestration, rule enforcement | Plan limits, sync logic, calculations |
+| **GraphQL** | Shopify API operation definitions | Query strings, mutation strings, fragments |
+| **DB** | Database read/write operations | `findMany`, `create`, `updateMany` |
+| **Validator** | Input schema definitions | Zod schemas for forms, API payloads |
+
+### What Belongs Where
+
+| Operation | Layer | NOT Here |
+|-----------|-------|----------|
+| Parse form data | Route | ~~Service~~ |
+| Validate input with Zod | Route | ~~Service~~ |
+| Check plan limits | Service | ~~Route~~ |
+| Calculate pricing | Service | ~~Route~~ |
+| Execute GraphQL query | Service (via GraphQL layer) | ~~Route~~ |
+| Write to database | Service (via DB layer) | ~~Route~~ |
+| Format HTTP response | Route | ~~Service~~ |
+| Show toast / banner | Component | ~~Service~~ |
+
+---
+
+## 3. Folder Structure
+
+```
+app/services/
+├── product.server.js        # Product business logic
+├── order.server.js          # Order business logic
+├── billing.server.js        # Billing / subscription logic
+├── shop.server.js           # Shop lifecycle (install, uninstall, plan)
+├── sync.server.js           # Shopify data synchronization
+├── webhook.server.js        # Webhook dispatch + processing
+├── auth.server.js           # Authentication logic
+├── notification.server.js   # Email / notification logic
+└── report.server.js         # Report generation logic
+```
+
+### Naming Rules
+
+1. Files MUST use kebab-case with `.server.js` suffix: `product.server.js`
+2. The `.server.js` suffix ensures the file NEVER runs on the client — React Router v7 enforces this
+3. Services MUST be grouped by domain entity, NOT by operation type
+4. One service file per domain — do NOT split `product.server.js` into `product-create.server.js` and `product-list.server.js`
+5. If a service file exceeds ~300 lines, decompose into sub-services and compose them
+
+### Domain Grouping
+
+```javascript
+// ❌ FORBIDDEN — grouped by operation type
+app/services/
+  create-product.server.js
+  list-products.server.js
+  update-product.server.js
+
+// ✅ REQUIRED — grouped by domain entity
+app/services/
+  product.server.js    // contains create, list, update, delete, sync
+```
+
+---
+
+## 4. Service Function Design
+
+### Rules
+
+1. Functions MUST be small and focused — one function, one operation
+2. Functions MUST return clean data objects — NEVER return raw API responses, Prisma models with internal fields, or GraphQL `body` objects
+3. Functions MUST accept explicit parameters — NEVER reach into global state, closures, or request objects
+4. Functions MUST be `async` — all Shopify API and DB operations are asynchronous
+5. Functions MUST document parameters and return types via JSDoc
+
+### Function Signature Pattern
+
+```javascript
+/**
+ * @param {object} admin - Shopify Admin API context (from authenticate)
+ * @param {string} shop - Shop domain (multi-tenant key)
+ * @param {object} [input] - Validated input data (optional for reads)
+ * @returns {Promise<object>} Clean data object
+ */
+static async methodName(admin, shop, input) { }
+```
+
+### Parameter Order Convention
+
+Every service function MUST follow this parameter order:
+
+```
+1. admin   — Shopify Admin API client (required for API calls, optional for DB-only operations)
+2. shop    — Tenant identifier (ALWAYS required)
+3. input   — Operation-specific data (for writes)
+4. options — Pagination, filters, flags (optional)
+```
+
+### Return Value Rules
+
+```javascript
+// ❌ FORBIDDEN — returning raw API response
+static async getProduct(admin, shop, id) {
+  const response = await admin.graphql(GET_PRODUCT, { variables: { id } });
+  return response; // Raw Response object — caller cannot use this
+}
+
+// ❌ FORBIDDEN — returning Prisma model with internal fields
+static async getProduct(admin, shop, id) {
+  return db.product.findFirst({ where: { id, shop } });
+  // Exposes createdAt, updatedAt, internal IDs
+}
+
+// ✅ REQUIRED — returning clean domain object
+static async getProduct(admin, shop, id) {
+  const product = await ProductDB.findById(shop, id);
+  if (!product) {
+    throw businessError("Product not found.", "PRODUCT_NOT_FOUND");
+  }
+  return {
+    id: product.id,
+    shopifyId: product.shopifyId,
+    title: product.title,
+    status: product.status,
+  };
+}
+```
+
+---
+
+## 5. Input & Output Contracts
+
+### Input Contract
+
+Services assume ALL input is already validated. Validation happens in the route layer BEFORE the service call.
+
+```javascript
+// Route layer — validates input BEFORE calling service
+export async function action({ request }) {
+  const { admin, session } = await authenticateRequest(request);
+
+  const formData = await request.formData();
+  const parsed = productSchema.safeParse(Object.fromEntries(formData));
+
+  if (!parsed.success) {
+    return data(
+      { success: false, error: { type: "VALIDATION_ERROR", fields: parsed.error.flatten().fieldErrors } },
+      { status: 400 }
+    );
+  }
+
+  // Service receives ONLY validated data
+  const product = await ProductService.create(admin, session.shop, parsed.data);
+  return redirect(`/products/${product.id}`);
+}
+```
+
+### Output Contract
+
+Services MUST return predictable, typed response objects.
+
+```javascript
+// Standardized return shapes
+
+// Single entity
+{ id, title, status, shopifyId }
+
+// List of entities
+[{ id, title, status }, { id, title, status }]
+
+// Operation result
+{ success: true, product: { id, title } }
+
+// Paginated result
+{ items: [...], pageInfo: { hasNextPage, endCursor } }
+```
+
+### Contract Rules
+
+1. Services MUST NOT return `null` for missing entities — throw `businessError("Not found", "NOT_FOUND")` instead
+2. Services MUST NOT return raw Prisma models — map to clean domain objects
+3. Services MUST NOT return error objects — they throw `AppError` on failure
+4. Services MUST NOT return HTTP status codes — the route layer decides HTTP semantics
+
+---
+
+## 6. Multi-Tenant Enforcement
+
+### The Rule
+
+Every service function MUST accept `shop` as a parameter. No service function may operate without tenant context.
+
+### Enforcement Pattern
+
+```javascript
+export class ProductService {
+  // ✅ CORRECT — shop is explicit parameter
+  static async list(admin, shop) {
+    return ProductDB.findByShop(shop);
+  }
+
+  // ✅ CORRECT — shop flows to DB layer
+  static async create(admin, shop, input) {
+    await ProductDB.create({ ...input, shop });
+  }
+
+  // ❌ FORBIDDEN — no shop parameter
+  static async listAll() {
+    return ProductDB.findAll(); // Cross-tenant data leak
+  }
+}
+```
+
+### Downstream Scoping
+
+The shop parameter MUST flow through every downstream call:
+
+```
+Service.create(admin, shop, input)
+  │
+  ├── ProductDB.countByShop(shop)         // DB scoped
+  ├── admin.graphql(MUTATION)              // API scoped (admin client is shop-bound)
+  ├── ProductDB.create({ ...data, shop }) // DB scoped
+  └── TenantCache.invalidate(shop, key)   // Cache scoped
+```
+
+---
+
+## 7. GraphQL Integration
+
+### Rule
+
+Services MUST call the Shopify Admin API through the GraphQL utility layer. GraphQL strings MUST NOT be defined inline in services.
+
+### Architecture
+
+```
+Service                   GraphQL Layer              Shopify API
+   │                          │                          │
+   ├── import QUERY ─────────►│                          │
+   │                          │                          │
+   ├── admin.graphql(QUERY) ──┼─────────────────────────►│
+   │                          │                          │
+   ├── response.json() ◄─────┼──────────────────────────│
+   │                          │                          │
+   ├── handleGraphQLResponse()│                          │
+   │   (validates userErrors) │                          │
+   │                          │                          │
+   └── return clean data      │                          │
+```
+
+### GraphQL Call Pattern
+
+```javascript
+// app/services/product.server.js
+import { PRODUCT_CREATE_MUTATION } from "~/graphql/mutations/products";
+import { GET_PRODUCTS } from "~/graphql/queries/products";
+import { handleShopifyGraphQLResponse } from "~/utils/shopify-errors.server";
+import { externalApiError } from "~/utils/errors";
+
+export class ProductService {
+  /**
+   * @param {object} admin - Shopify Admin API client
+   * @param {string} shop - Shop domain
+   * @param {object} input - Validated product data
+   */
+  static async create(admin, shop, input) {
+    let response;
+    try {
+      response = await admin.graphql(PRODUCT_CREATE_MUTATION, {
+        variables: {
+          input: {
+            title: input.title,
+            descriptionHtml: input.description,
+            status: input.status,
+          },
+        },
+      });
+    } catch (error) {
+      throw externalApiError(
+        "Failed to create product via Shopify API.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true // retryable
+      );
+    }
+
+    const body = await response.json();
+    return handleShopifyGraphQLResponse(body, "productCreate", { shop });
+  }
+
+  static async listFromShopify(admin, shop, options = {}) {
+    const { first = 50, after = null } = options;
+
+    let response;
+    try {
+      response = await admin.graphql(GET_PRODUCTS, {
+        variables: { first, after },
+      });
+    } catch (error) {
+      throw externalApiError(
+        "Failed to fetch products from Shopify.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true
+      );
+    }
+
+    const body = await response.json();
+    const { edges, pageInfo } = body.data.products;
+
+    return {
+      items: edges.map((edge) => ({
+        shopifyId: edge.node.id,
+        title: edge.node.title,
+        status: edge.node.status,
+      })),
+      pageInfo,
+    };
+  }
+}
+```
+
+### GraphQL Utility — Response Handler
+
+```javascript
+// app/utils/shopify-errors.server.js
+import { externalApiError, businessError } from "~/utils/errors";
+
+/**
+ * Validates a Shopify GraphQL response, extracting data and handling userErrors.
+ *
+ * @param {object} body - Parsed JSON response body
+ * @param {string} operationName - e.g. "productCreate"
+ * @param {object} context - Additional context for error logging
+ * @returns {object} The operation result (e.g., the created product)
+ */
+export function handleShopifyGraphQLResponse(body, operationName, context = {}) {
+  // Check for network/transport level errors
+  if (body.errors) {
+    const messages = body.errors.map((e) => e.message).join("; ");
+    throw externalApiError(
+      `Shopify GraphQL error: ${messages}`,
+      "shopify_admin_api",
+      undefined,
+      isThrottleError(body.errors)
+    );
+  }
+
+  const operation = body.data?.[operationName];
+  if (!operation) {
+    throw externalApiError(
+      `Missing operation "${operationName}" in Shopify response.`,
+      "shopify_admin_api"
+    );
+  }
+
+  // Check for userErrors (business-level validation failures from Shopify)
+  const userErrors = operation.userErrors || [];
+  if (userErrors.length > 0) {
+    const message = userErrors.map((e) => `${e.field?.join(".")}: ${e.message}`).join("; ");
+    throw businessError(
+      `Shopify validation failed: ${message}`,
+      "SHOPIFY_USER_ERRORS",
+      { shop: context.shop, userErrors }
+    );
+  }
+
+  // Extract the main entity (convention: first key that is not userErrors)
+  const resultKey = Object.keys(operation).find((k) => k !== "userErrors");
+  return operation[resultKey];
+}
+
+function isThrottleError(errors) {
+  return errors.some((e) => e.extensions?.code === "THROTTLED");
+}
+```
+
+---
+
+## 8. Database Integration (Prisma)
+
+### Rule
+
+Services orchestrate database operations by calling the DB access layer. Services MUST NOT import the Prisma client directly.
+
+### Architecture
+
+```
+Service Layer                DB Access Layer              Prisma
+     │                            │                        │
+     ├── ProductDB.findByShop() ─►│                        │
+     │                            ├── db.product.findMany()►│
+     │                            │◄──── results ──────────│
+     │◄──── clean data ──────────│                        │
+```
+
+### DB Access Layer Pattern
+
+```javascript
+// app/db/product.db.js
+import { db } from "./prisma.server";
+
+export class ProductDB {
+  /**
+   * @param {string} shop - REQUIRED tenant key
+   */
+  static async findByShop(shop) {
+    return db.product.findMany({
+      where: { shop },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  static async findById(shop, id) {
+    return db.product.findFirst({
+      where: { id, shop },
+    });
+  }
+
+  static async findByShopifyId(shop, shopifyId) {
+    return db.product.findFirst({
+      where: { shop, shopifyId },
+    });
+  }
+
+  static async countByShop(shop) {
+    return db.product.count({ where: { shop } });
+  }
+
+  static async create(data) {
+    return db.product.create({ data });
+  }
+
+  static async update(shop, id, data) {
+    return db.product.updateMany({
+      where: { id, shop },
+      data,
+    });
+  }
+
+  static async upsert(shop, data) {
+    return db.product.upsert({
+      where: {
+        shop_shopifyId: { shop, shopifyId: data.shopifyId },
+      },
+      create: { ...data, shop },
+      update: data,
+    });
+  }
+
+  static async delete(shop, id) {
+    return db.product.deleteMany({
+      where: { id, shop },
+    });
+  }
+}
+```
+
+### Service Using DB Layer
+
+```javascript
+// app/services/product.server.js
+import { ProductDB } from "~/db/product.db";
+import { businessError } from "~/utils/errors";
+
+export class ProductService {
+  static async getById(admin, shop, id) {
+    const product = await ProductDB.findById(shop, id);
+
+    if (!product) {
+      throw businessError("Product not found.", "PRODUCT_NOT_FOUND");
+    }
+
+    return {
+      id: product.id,
+      shopifyId: product.shopifyId,
+      title: product.title,
+      status: product.status,
+    };
+  }
+
+  static async delete(admin, shop, id) {
+    // Verify the product exists and belongs to this shop
+    const product = await ProductDB.findById(shop, id);
+    if (!product) {
+      throw businessError("Product not found.", "PRODUCT_NOT_FOUND");
+    }
+
+    // Delete from Shopify first, then local
+    await this.deleteFromShopify(admin, product.shopifyId);
+    await ProductDB.delete(shop, id);
+
+    return { success: true };
+  }
+}
+```
+
+### Rules
+
+1. Services MUST import from `~/db/*.db.js` — NEVER import `db` from `prisma.server.js` directly
+2. DB methods MUST accept `shop` — NEVER query without tenant filter
+3. DB methods MUST return raw Prisma results — services shape the data for callers
+4. DB methods MUST NOT contain business logic — they are data access ONLY
+
+---
+
+## 9. Error Handling in Services
+
+### Rule
+
+Services MUST throw structured `AppError` instances. NEVER use `console.log`, NEVER return error objects, NEVER throw generic `Error`.
+
+### Error Throwing Pattern
+
+```javascript
+// app/utils/errors.js
+export const ErrorType = Object.freeze({
+  VALIDATION: "VALIDATION_ERROR",
+  BUSINESS: "BUSINESS_ERROR",
+  AUTHENTICATION: "AUTHENTICATION_ERROR",
+  AUTHORIZATION: "AUTHORIZATION_ERROR",
+  EXTERNAL_API: "EXTERNAL_API_ERROR",
+  SYSTEM: "SYSTEM_ERROR",
+  RATE_LIMIT: "RATE_LIMIT_ERROR",
+});
+
+// Factory functions for common error types
+export function businessError(message, code, context) {
+  return new AppError({
+    type: ErrorType.BUSINESS,
+    message,
+    code,
+    statusCode: 400,
+    context,
+  });
+}
+
+export function externalApiError(message, service, cause, retryable = false) {
+  return new AppError({
+    type: ErrorType.EXTERNAL_API,
+    message,
+    code: `${service.toUpperCase()}_ERROR`,
+    statusCode: 502,
+    context: { service, retryable },
+    cause,
+  });
+}
+```
+
+### Service Error Usage
+
+```javascript
+export class ProductService {
+  static async create(admin, shop, input) {
+    // Business rule — plan limit
+    const count = await ProductDB.countByShop(shop);
+    const plan = await ShopDB.getPlan(shop);
+
+    if (count >= plan.productLimit) {
+      throw businessError(
+        `Cannot exceed ${plan.productLimit} products on the ${plan.name} plan.`,
+        "PLAN_LIMIT_EXCEEDED"
+      );
+    }
+
+    // External API call — wrapped
+    let response;
+    try {
+      response = await admin.graphql(PRODUCT_CREATE_MUTATION, { variables: { input } });
+    } catch (error) {
+      throw externalApiError(
+        "Shopify API call failed.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true
+      );
+    }
+
+    // Never reaches here if error was thrown
+    const body = await response.json();
+    return handleShopifyGraphQLResponse(body, "productCreate", { shop });
+  }
+}
+```
+
+### Rules
+
+1. NEVER use `console.log` or `console.error` in services — use the structured logger
+2. NEVER return `{ error: "..." }` — throw `AppError` instead
+3. NEVER throw `new Error("message")` — throw typed `AppError` with code
+4. NEVER catch errors silently — if you catch, you MUST re-throw or throw a new `AppError`
+5. External API calls MUST be wrapped in try/catch — convert to `externalApiError`
+
+---
+
+## 10. Validation Integration
+
+### Rule
+
+Validation MUST happen in the route layer, BEFORE the service is called. Services MUST assume input is valid.
+
+### Flow
+
+```
+Route (action)
+  │
+  ├── 1. Parse raw input (formData, JSON body)
+  ├── 2. Validate with Zod schema
+  │       ├── Invalid → return 400 with field errors
+  │       └── Valid → parsed.data (clean, typed)
+  ├── 3. Call service with parsed.data
+  │
+  ▼
+Service
+  │
+  └── Receives ONLY validated data — no re-validation needed
+```
+
+### Implementation
+
+```javascript
+// app/validators/product.schema.js
+import { z } from "zod";
+
+export const productSchema = z.object({
+  title: z.string().min(1, "Title is required").max(255),
+  description: z.string().max(5000).optional().default(""),
+  price: z
+    .string()
+    .transform((v) => parseFloat(v))
+    .refine((v) => !isNaN(v) && v >= 0, "Price must be a positive number"),
+  status: z.enum(["ACTIVE", "DRAFT", "ARCHIVED"]).default("DRAFT"),
+});
+```
+
+```javascript
+// app/routes/products.new.jsx — validation in route
+export async function action({ request }) {
+  const { admin, session } = await authenticateRequest(request);
+
+  const formData = await request.formData();
+  const parsed = productSchema.safeParse(Object.fromEntries(formData));
+
+  if (!parsed.success) {
+    return data(
+      {
+        success: false,
+        error: {
+          type: "VALIDATION_ERROR",
+          message: "Invalid input",
+          fields: parsed.error.flatten().fieldErrors,
+        },
+      },
+      { status: 400 }
+    );
+  }
+
+  // Service receives ONLY validated data
+  const product = await ProductService.create(admin, session.shop, parsed.data);
+  return redirect(`/products/${product.id}`);
+}
+```
+
+### Rules
+
+1. Validation schemas MUST live in `app/validators/` — NEVER inline in routes or services
+2. Services MUST NOT import from `app/validators/` — they trust the caller to validate
+3. Routes MUST validate ALL user input before passing to services
+4. Webhooks MUST validate payload structure before passing to handlers
+
+---
+
+## 11. Reusability & Composition
+
+### Service-to-Service Composition
+
+Services MAY call other services for cross-domain operations. This enables reuse without duplication.
+
+```javascript
+// app/services/order.server.js
+import { ProductService } from "./product.server";
+import { BillingService } from "./billing.server";
+import { OrderDB } from "~/db/order.db";
+import { businessError } from "~/utils/errors";
+
+export class OrderService {
+  /**
+   * Create an order — composes product and billing logic.
+   */
+  static async create(admin, shop, input) {
+    // Cross-domain check: verify all products exist
+    for (const item of input.lineItems) {
+      await ProductService.getById(admin, shop, item.productId);
+      // Throws PRODUCT_NOT_FOUND if missing — no need to re-check
+    }
+
+    // Cross-domain check: verify billing plan supports order volume
+    await BillingService.enforceOrderLimit(shop);
+
+    // Create the order
+    return OrderDB.create({
+      shop,
+      lineItems: input.lineItems,
+      totalPrice: input.totalPrice,
+      currency: input.currency,
+    });
+  }
+}
+```
+
+### Composition Rules
+
+1. Services MAY import other services — but the dependency graph MUST be acyclic (no circular imports)
+2. If two services need each other, extract the shared logic into a third service
+3. Shared logic between services MUST NOT be moved to `utils/` — it belongs in a service unless it is truly stateless and domain-agnostic
+
+### Shared Operations Pattern
+
+```javascript
+// When multiple services need the same shop-scoped operation:
+
+// ❌ FORBIDDEN — duplicating plan check in every service
+export class ProductService {
+  static async create() {
+    const plan = await ShopDB.getPlan(shop); // duplicated
+    if (count >= plan.productLimit) { ... }
+  }
+}
+
+export class OrderService {
+  static async create() {
+    const plan = await ShopDB.getPlan(shop); // duplicated
+    if (count >= plan.orderLimit) { ... }
+  }
+}
+
+// ✅ REQUIRED — centralize in BillingService
+export class BillingService {
+  static async enforceProductLimit(shop) {
+    const plan = await ShopDB.getPlan(shop);
+    const count = await ProductDB.countByShop(shop);
+    if (count >= plan.productLimit) {
+      throw businessError(`Limit reached.`, "PLAN_LIMIT_EXCEEDED");
+    }
+  }
+
+  static async enforceOrderLimit(shop) {
+    const plan = await ShopDB.getPlan(shop);
+    const count = await OrderDB.countByShop(shop);
+    if (count >= plan.orderLimit) {
+      throw businessError(`Limit reached.`, "PLAN_LIMIT_EXCEEDED");
+    }
+  }
+}
+```
+
+---
+
+## 12. Testing Strategy
+
+### Rule
+
+Services MUST be testable in isolation — no dependency on routes, UI, or HTTP request objects.
+
+### Test Structure
+
+```
+tests/
+├── services/
+│   ├── product.service.test.js
+│   ├── order.service.test.js
+│   └── billing.service.test.js
+├── db/
+│   ├── product.db.test.js
+│   └── order.db.test.js
+└── utils/
+    ├── errors.test.js
+    └── shopify-errors.test.js
+```
+
+### Testing Pattern
+
+```javascript
+// tests/services/product.service.test.js
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ProductService } from "~/services/product.server";
+import { ProductDB } from "~/db/product.db";
+import { ShopDB } from "~/db/shop.db";
+
+// Mock the DB layer
+vi.mock("~/db/product.db");
+vi.mock("~/db/shop.db");
+
+describe("ProductService.create", () => {
+  const mockAdmin = {
+    graphql: vi.fn(),
+  };
+  const shop = "test-store.myshopify.com";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("throws PLAN_LIMIT_EXCEEDED when product limit reached", async () => {
+    ProductDB.countByShop.mockResolvedValue(10);
+    ShopDB.getPlan.mockResolvedValue({ name: "free", productLimit: 10 });
+
+    await expect(
+      ProductService.create(mockAdmin, shop, { title: "New Product" })
+    ).rejects.toMatchObject({
+      code: "PLAN_LIMIT_EXCEEDED",
+      type: "BUSINESS_ERROR",
+    });
+  });
+
+  it("creates product when under limit", async () => {
+    ProductDB.countByShop.mockResolvedValue(5);
+    ShopDB.getPlan.mockResolvedValue({ name: "pro", productLimit: 100 });
+
+    mockAdmin.graphql.mockResolvedValue({
+      json: () => Promise.resolve({
+        data: {
+          productCreate: {
+            product: { id: "gid://shopify/Product/1", title: "New Product" },
+            userErrors: [],
+          },
+        },
+      }),
+    });
+
+    ProductDB.create.mockResolvedValue({
+      id: "local-1",
+      shopifyId: "gid://shopify/Product/1",
+      title: "New Product",
+      shop,
+    });
+
+    const result = await ProductService.create(mockAdmin, shop, { title: "New Product" });
+    expect(result.title).toBe("New Product");
+    expect(ProductDB.create).toHaveBeenCalledWith(
+      expect.objectContaining({ shop })
+    );
+  });
+});
+```
+
+### Testability Rules
+
+1. Services MUST NOT depend on `request`, `Response`, or HTTP context — they take explicit parameters
+2. DB and GraphQL layers MUST be mockable — services import them as classes with static methods
+3. Each service function MUST be testable independently
+4. Test files MUST mirror the source structure: `services/product.server.js` → `tests/services/product.service.test.js`
+5. Tests MUST verify error throwing (type, code) — not just success cases
+
+---
+
+## 13. Anti-Patterns
+
+These are FORBIDDEN. Any occurrence in code review MUST be blocked.
+
+### 13.1 Business Logic in Loader/Action
+
+```javascript
+// ❌ FORBIDDEN — route contains business logic
+export async function loader({ request }) {
+  const { admin, session } = await authenticateRequest(request);
+  const products = await db.product.findMany({ where: { shop: session.shop } });
+  const active = products.filter((p) => p.status === "ACTIVE");
+  const totalValue = active.reduce((sum, p) => sum + p.price, 0);
+  return data({ products: active, totalValue });
+}
+
+// ✅ REQUIRED — route delegates to service
+export async function loader({ request }) {
+  const { admin, session } = await authenticateRequest(request);
+  const result = await ProductService.listActiveWithValue(admin, session.shop);
+  return data({ success: true, ...result });
+}
+```
+
+### 13.2 Direct DB/API Calls in Routes
+
+```javascript
+// ❌ FORBIDDEN — route imports Prisma and GraphQL directly
+import { db } from "~/db/prisma.server";
+import { GET_PRODUCTS } from "~/graphql/queries/products";
+
+export async function loader({ request }) {
+  const { admin } = await authenticateRequest(request);
+  const response = await admin.graphql(GET_PRODUCTS, { variables: { first: 50 } });
+  const body = await response.json();
+  const products = body.data.products.edges.map((e) => e.node);
+  await db.syncLog.create({ data: { ... } });
+  return data({ products });
+}
+
+// ✅ REQUIRED — route calls service, service handles everything
+export async function loader({ request }) {
+  const { admin, session } = await authenticateRequest(request);
+  const products = await ProductService.listFromShopify(admin, session.shop);
+  return data({ success: true, products });
+}
+```
+
+### 13.3 UI Logic in Services
+
+```javascript
+// ❌ FORBIDDEN — service knows about UI
+import { Banner } from "@shopify/polaris";
+
+export class ProductService {
+  static async create(admin, shop, input) {
+    try {
+      await admin.graphql(MUTATION, { variables: { input } });
+      shopify.toast.show("Product created!"); // UI in service
+    } catch (error) {
+      return <Banner tone="critical">Failed</Banner>; // JSX in service
+    }
+  }
+}
+
+// ✅ REQUIRED — service returns data, route/component handles UI
+export class ProductService {
+  static async create(admin, shop, input) {
+    // throws AppError on failure, returns data on success
+    const result = await this.callShopifyCreate(admin, input);
+    await ProductDB.create({ ...result, shop });
+    return result;
+  }
+}
+```
+
+### 13.4 Monolithic Service Functions
+
+```javascript
+// ❌ FORBIDDEN — 200-line function doing everything
+static async processOrder(admin, shop, input) {
+  // validate input (should be in route)
+  // check inventory (should be separate method)
+  // calculate discounts (should be separate method)
+  // create order in Shopify (should be separate method)
+  // save to DB (should be separate method)
+  // send notification (should be separate method)
+  // update analytics (should be separate method)
+}
+
+// ✅ REQUIRED — composed from focused functions
+static async processOrder(admin, shop, input) {
+  await InventoryService.verifyStock(admin, shop, input.lineItems);
+  const pricing = await PricingService.calculate(shop, input.lineItems);
+  const order = await this.createInShopify(admin, input, pricing);
+  await OrderDB.create({ ...order, shop });
+  await NotificationService.sendOrderConfirmation(shop, order);
+  return order;
+}
+```
+
+### 13.5 Services Returning HTTP Responses
+
+```javascript
+// ❌ FORBIDDEN — service returns HTTP-specific objects
+static async getProduct(admin, shop, id) {
+  const product = await ProductDB.findById(shop, id);
+  if (!product) {
+    return data({ error: "Not found" }, { status: 404 }); // HTTP in service
+  }
+  return data({ product }); // HTTP in service
+}
+
+// ✅ REQUIRED — service returns data or throws
+static async getProduct(admin, shop, id) {
+  const product = await ProductDB.findById(shop, id);
+  if (!product) {
+    throw businessError("Product not found.", "PRODUCT_NOT_FOUND");
+  }
+  return product;
+}
+```
+
+### 13.6 Importing Services in Components
+
+```javascript
+// ❌ FORBIDDEN — component imports server-side service
+import { ProductService } from "~/services/product.server";
+
+export default function ProductList() {
+  const products = ProductService.list(); // Cannot run on client
+}
+
+// ✅ REQUIRED — component uses useLoaderData from the route
+import { useLoaderData } from "react-router";
+
+export default function ProductList() {
+  const { products } = useLoaderData();
+}
+```
+
+---
+
+## 14. Example Implementation
+
+### Complete Request Flow
+
+A product creation request flowing through all layers:
+
+---
+
+#### 14.1 Route (Thin)
+
+```javascript
+// app/routes/products.new.jsx
+import { data, redirect } from "react-router";
+import { authenticateRequest } from "~/services/auth.server";
+import { ProductService } from "~/services/product.server";
+import { productSchema } from "~/validators/product.schema";
+import { AppError } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+export async function action({ request }) {
+  const requestId = crypto.randomUUID();
+
+  try {
+    // 1. Authenticate
+    const { admin, session } = await authenticateRequest(request);
+
+    // 2. Parse + Validate
+    const formData = await request.formData();
+    const parsed = productSchema.safeParse(Object.fromEntries(formData));
+
+    if (!parsed.success) {
+      return data(
+        {
+          success: false,
+          error: {
+            type: "VALIDATION_ERROR",
+            message: "Invalid input",
+            fields: parsed.error.flatten().fieldErrors,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    // 3. Delegate to service
+    const product = await ProductService.create(admin, session.shop, parsed.data);
+
+    // 4. Return success
+    return redirect(`/products/${product.id}`);
+  } catch (error) {
+    if (error instanceof AppError) {
+      logger.error({
+        type: error.type,
+        message: error.message,
+        shop: error.context?.shop,
+        route: "products.new.action",
+        requestId,
+      });
+
+      return data(
+        { success: false, error: error.toClientResponse() },
+        { status: error.statusCode }
+      );
+    }
+
+    logger.error({
+      type: "SYSTEM_ERROR",
+      message: error instanceof Error ? error.message : "Unknown error",
+      route: "products.new.action",
+      requestId,
+    });
+
+    return data(
+      {
+        success: false,
+        error: { type: "SYSTEM_ERROR", message: "An unexpected error occurred.", requestId },
+      },
+      { status: 500 }
+    );
+  }
+}
+```
+
+---
+
+#### 14.2 Service (Business Logic)
+
+```javascript
+// app/services/product.server.js
+import { ProductDB } from "~/db/product.db";
+import { ShopDB } from "~/db/shop.db";
+import { PRODUCT_CREATE_MUTATION } from "~/graphql/mutations/products";
+import { handleShopifyGraphQLResponse } from "~/utils/shopify-errors.server";
+import { businessError, externalApiError } from "~/utils/errors";
+import { TenantCache } from "~/utils/cache.server";
+
+export class ProductService {
+  static async create(admin, shop, input) {
+    // 1. Business rule: plan limit
+    const count = await ProductDB.countByShop(shop);
+    const plan = await ShopDB.getPlan(shop);
+
+    if (count >= plan.productLimit) {
+      throw businessError(
+        `Cannot exceed ${plan.productLimit} products on the ${plan.name} plan.`,
+        "PLAN_LIMIT_EXCEEDED"
+      );
+    }
+
+    // 2. Shopify API call
+    let response;
+    try {
+      response = await admin.graphql(PRODUCT_CREATE_MUTATION, {
+        variables: {
+          input: {
+            title: input.title,
+            descriptionHtml: input.description,
+            status: input.status,
+          },
+        },
+      });
+    } catch (error) {
+      throw externalApiError(
+        "Failed to create product via Shopify API.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true
+      );
+    }
+
+    const body = await response.json();
+    const product = handleShopifyGraphQLResponse(body, "productCreate", { shop });
+
+    // 3. Persist locally
+    const localRecord = await ProductDB.create({
+      shopifyId: product.id,
+      title: product.title,
+      shop,
+    });
+
+    // 4. Invalidate cache
+    await TenantCache.invalidate(shop, "products");
+
+    return {
+      id: localRecord.id,
+      shopifyId: product.id,
+      title: product.title,
+    };
+  }
+}
+```
+
+---
+
+#### 14.3 GraphQL Layer
+
+```javascript
+// app/graphql/mutations/products.js
+import { PRODUCT_FIELDS } from "../fragments/product";
+
+export const PRODUCT_CREATE_MUTATION = `#graphql
+  ${PRODUCT_FIELDS}
+  mutation productCreate($input: ProductInput!) {
+    productCreate(input: $input) {
+      product {
+        ...ProductFields
+      }
+      userErrors {
+        field
+        message
+        code
+      }
+    }
+  }
+`;
+```
+
+```javascript
+// app/graphql/fragments/product.js
+export const PRODUCT_FIELDS = `#graphql
+  fragment ProductFields on Product {
+    id
+    title
+    handle
+    status
+    totalInventory
+  }
+`;
+```
+
+---
+
+#### 14.4 DB Access Layer
+
+```javascript
+// app/db/product.db.js
+import { db } from "./prisma.server";
+
+export class ProductDB {
+  static async findByShop(shop) {
+    return db.product.findMany({
+      where: { shop },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  static async findById(shop, id) {
+    return db.product.findFirst({
+      where: { id, shop },
+    });
+  }
+
+  static async countByShop(shop) {
+    return db.product.count({ where: { shop } });
+  }
+
+  static async create(data) {
+    return db.product.create({ data });
+  }
+}
+```
+
+---
+
+#### 14.5 Validator
+
+```javascript
+// app/validators/product.schema.js
+import { z } from "zod";
+
+export const productSchema = z.object({
+  title: z.string().min(1, "Title is required").max(255),
+  description: z.string().max(5000).optional().default(""),
+  price: z
+    .string()
+    .transform((v) => parseFloat(v))
+    .refine((v) => !isNaN(v) && v >= 0, "Price must be positive"),
+  status: z.enum(["ACTIVE", "DRAFT", "ARCHIVED"]).default("DRAFT"),
+});
+```
+
+---
+
+#### Full Request Lifecycle Summary
+
+```
+Request (POST /products/new)
+  │
+  ▼
+Route: action()
+  ├── authenticateRequest(request)     → { admin, session }
+  ├── productSchema.safeParse(input)   → parsed.data
+  └── ProductService.create(admin, session.shop, parsed.data)
+        │
+        ▼
+      Service: create()
+        ├── ProductDB.countByShop(shop)   → 5
+        ├── ShopDB.getPlan(shop)          → { productLimit: 100 }
+        ├── admin.graphql(MUTATION)        → Shopify API
+        ├── handleShopifyGraphQLResponse() → product data
+        ├── ProductDB.create({ ...data, shop })
+        ├── TenantCache.invalidate(shop, "products")
+        └── return { id, shopifyId, title }
+              │
+              ▼
+Route: redirect(`/products/${product.id}`)
+```

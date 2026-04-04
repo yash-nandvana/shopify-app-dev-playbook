@@ -1,0 +1,1541 @@
+---
+description: "Complete error handling system for production-grade Shopify applications"
+globs: ["app/**/*.js", "app/**/*.jsx", "app/services/**/*", "app/routes/**/*", "app/utils/**/*"]
+alwaysApply: false
+---
+
+# Error Handling System — Shopify App Architecture
+
+---
+
+## 1. Error Handling Principles
+
+These are NON-NEGOTIABLE rules that govern every layer of the application.
+
+1. **NEVER swallow errors.** Every error MUST be caught, classified, logged, and propagated.
+2. **ALWAYS classify errors.** Raw `Error` objects MUST NOT propagate beyond the service layer.
+3. **ALWAYS log errors.** Every caught error MUST produce a structured log entry with context.
+4. **NEVER expose sensitive data.** Stack traces, tokens, internal IDs, and database details MUST NOT reach the client.
+5. **ALWAYS return structured responses.** Error responses MUST conform to a strict JSON contract — never raw strings, never HTML error pages.
+6. **Errors are first-class citizens.** They are typed, classified, and tested like any other business logic.
+7. **Fail fast, recover intentionally.** System errors terminate the request. Transient errors retry with backoff. Business errors return structured feedback.
+
+---
+
+## 2. Error Classification System
+
+Every error in the system MUST belong to one of these categories. No unclassified errors are permitted.
+
+### 2.1 Validation Errors
+
+- **When:** User input fails schema validation (Zod), missing required fields, invalid formats.
+- **Handling:** Return immediately with field-level errors. NEVER hit the database or external API.
+- **Response format:**
+
+```json
+{
+  "success": false,
+  "error": {
+    "type": "VALIDATION_ERROR",
+    "message": "Invalid input",
+    "fields": {
+      "email": "Must be a valid email address",
+      "price": "Must be a positive number"
+    }
+  }
+}
+```
+
+### 2.2 Authentication Errors
+
+- **When:** Session expired, missing session token, invalid OAuth token, Shopify session validation failure.
+- **Handling:** Redirect to `/auth/login` for embedded apps. Return 401 for API routes.
+- **Response format:**
+
+```json
+{
+  "success": false,
+  "error": {
+    "type": "AUTHENTICATION_ERROR",
+    "message": "Session expired. Please re-authenticate.",
+    "redirect": "/auth/login"
+  }
+}
+```
+
+### 2.3 Authorization Errors
+
+- **When:** Shop attempts to access another shop's data, missing required scopes, feature gating.
+- **Handling:** Return 403. Log the attempt with shop identifier. NEVER reveal what resource was targeted.
+- **Response format:**
+
+```json
+{
+  "success": false,
+  "error": {
+    "type": "AUTHORIZATION_ERROR",
+    "message": "You do not have permission to perform this action."
+  }
+}
+```
+
+### 2.4 Business Logic Errors
+
+- **When:** Domain rule violations — duplicate product, inventory insufficient, plan limit exceeded.
+- **Handling:** Return structured error with actionable message. No retry.
+- **Response format:**
+
+```json
+{
+  "success": false,
+  "error": {
+    "type": "BUSINESS_ERROR",
+    "message": "Cannot create more than 50 rules on the free plan.",
+    "code": "PLAN_LIMIT_EXCEEDED"
+  }
+}
+```
+
+### 2.5 External API Errors (Shopify)
+
+- **When:** Shopify GraphQL Admin API returns errors, rate limiting, network timeouts, `userErrors`.
+- **Handling:** Classify into retryable vs non-retryable. Retry transient failures with exponential backoff. Log all API errors with request/response context.
+- **Response format:**
+
+```json
+{
+  "success": false,
+  "error": {
+    "type": "EXTERNAL_API_ERROR",
+    "message": "Failed to sync product with Shopify.",
+    "retryable": true,
+    "source": "shopify_admin_api"
+  }
+}
+```
+
+### 2.6 System Errors
+
+- **When:** Database connection failure, memory exhaustion, unhandled exceptions, infrastructure failures.
+- **Handling:** Log full error with stack trace internally. Return generic message to client. Trigger alert.
+- **Response format:**
+
+```json
+{
+  "success": false,
+  "error": {
+    "type": "SYSTEM_ERROR",
+    "message": "An unexpected error occurred. Please try again later.",
+    "requestId": "req_abc123"
+  }
+}
+```
+
+---
+
+## 3. Error Flow Architecture
+
+Errors flow through a strict pipeline. Every layer has a defined responsibility.
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                    CLIENT (UI)                          │
+│  Receives structured JSON errors                        │
+│  Displays via Polaris Banner / Inline / Toast           │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│               LOADER / ACTION                           │
+│  Catches AppError from service layer                    │
+│  Formats into structured JSON response                  │
+│  Handles redirects for auth failures                    │
+│  NEVER contains business logic                          │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│               SERVICE LAYER                             │
+│  Throws typed AppError instances                        │
+│  Handles business logic validation                      │
+│  Wraps external API calls                               │
+│  Logs errors with context                               │
+└──────────────────────┬──────────────────────────────────┘
+                       │
+┌──────────────────────▼──────────────────────────────────┐
+│          EXTERNAL APIs / DATABASE                        │
+│  Shopify GraphQL Admin API                              │
+│  Prisma ORM                                             │
+│  Third-party services                                   │
+└─────────────────────────────────────────────────────────┘
+```
+
+### Error Origin Points
+
+| Layer | Error Types | Behavior |
+|-------|-------------|----------|
+| External API | Network failures, rate limits, GraphQL errors, `userErrors` | Caught by service layer, classified, optionally retried |
+| Database | Connection failures, constraint violations, query timeouts | Caught by service layer, wrapped in `AppError` |
+| Service | Business rule violations, data inconsistencies | Thrown as typed `AppError` |
+| Loader/Action | NONE — loaders/actions do NOT generate errors | They catch and format errors from services |
+| UI | Rendering errors | Caught by React Error Boundary |
+
+### Propagation Rules
+
+1. External API / Database errors are caught in the service layer and wrapped in `AppError`.
+2. Service layer throws `AppError` — NEVER raw `Error`.
+3. Loader/action catches `AppError`, logs it, and returns structured JSON via `Response`.
+4. UI receives JSON and renders appropriate Polaris error component.
+5. Unhandled errors are caught by the global error boundary as a last resort.
+
+---
+
+## 4. React Router Error Handling
+
+All route modules use React Router v7 loader/action pattern. NEVER use `@remix-run/*` imports.
+
+### 4.1 Loader Error Handling
+
+```javascript
+// app/routes/products.jsx
+import { data } from "react-router";
+import { authenticate } from "~/services/auth.server";
+import { ProductService } from "~/services/product.server";
+import { AppError, ErrorType } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+export async function loader({ request }) {
+  const requestId = crypto.randomUUID();
+
+  try {
+    const { admin, session } = await authenticate(request);
+
+    const products = await ProductService.list(admin, session.shop);
+
+    return data({ success: true, products });
+  } catch (error) {
+    if (error instanceof AppError) {
+      logger.error({
+        type: error.type,
+        message: error.message,
+        code: error.code,
+        shop: error.context?.shop,
+        route: "products.loader",
+        requestId,
+      });
+
+      if (error.type === ErrorType.AUTHENTICATION) {
+        throw new Response(null, {
+          status: 302,
+          headers: { Location: "/auth/login" },
+        });
+      }
+
+      return data(
+        {
+          success: false,
+          error: error.toClientResponse(),
+        },
+        { status: error.statusCode }
+      );
+    }
+
+    // Unclassified error — system failure
+    logger.error({
+      type: "SYSTEM_ERROR",
+      message: error instanceof Error ? error.message : "Unknown error",
+      stack: error instanceof Error ? error.stack : undefined,
+      route: "products.loader",
+      requestId,
+    });
+
+    return data(
+      {
+        success: false,
+        error: {
+          type: "SYSTEM_ERROR",
+          message: "An unexpected error occurred.",
+          requestId,
+        },
+      },
+      { status: 500 }
+    );
+  }
+}
+```
+
+### 4.2 Action Error Handling
+
+```javascript
+// app/routes/products.new.jsx
+import { data, redirect } from "react-router";
+import { authenticate } from "~/services/auth.server";
+import { ProductService } from "~/services/product.server";
+import { productSchema } from "~/schemas/product.schema";
+import { AppError, ErrorType } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+export async function action({ request }) {
+  const requestId = crypto.randomUUID();
+
+  try {
+    const { admin, session } = await authenticate(request);
+
+    const formData = await request.formData();
+    const rawInput = Object.fromEntries(formData);
+
+    // Validation — fail fast
+    const parsed = productSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      const fieldErrors = parsed.error.flatten().fieldErrors;
+      return data(
+        {
+          success: false,
+          error: {
+            type: "VALIDATION_ERROR",
+            message: "Invalid input",
+            fields: fieldErrors,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    const product = await ProductService.create(
+      admin,
+      session.shop,
+      parsed.data
+    );
+
+    return redirect(`/products/${product.id}`);
+  } catch (error) {
+    if (error instanceof AppError) {
+      logger.error({
+        type: error.type,
+        message: error.message,
+        code: error.code,
+        shop: error.context?.shop,
+        route: "products.new.action",
+        requestId,
+      });
+
+      if (error.type === ErrorType.AUTHENTICATION) {
+        throw new Response(null, {
+          status: 302,
+          headers: { Location: "/auth/login" },
+        });
+      }
+
+      return data(
+        {
+          success: false,
+          error: error.toClientResponse(),
+        },
+        { status: error.statusCode }
+      );
+    }
+
+    logger.error({
+      type: "SYSTEM_ERROR",
+      message: error instanceof Error ? error.message : "Unknown error",
+      stack: error instanceof Error ? error.stack : undefined,
+      route: "products.new.action",
+      requestId,
+    });
+
+    return data(
+      {
+        success: false,
+        error: {
+          type: "SYSTEM_ERROR",
+          message: "An unexpected error occurred.",
+          requestId,
+        },
+      },
+      { status: 500 }
+    );
+  }
+}
+```
+
+### 4.3 Global Error Boundary
+
+```javascript
+// app/root.jsx
+import { isRouteErrorResponse, useRouteError } from "react-router";
+
+export function ErrorBoundary() {
+  const error = useRouteError();
+
+  if (isRouteErrorResponse(error)) {
+    return (
+      <s-page heading="Error">
+        <s-section>
+          <s-banner
+            heading={error.status === 404 ? "Page not found" : "Something went wrong"}
+            tone="critical"
+          >
+            {error.status === 404
+              ? "The page you are looking for does not exist."
+              : "An error occurred while processing your request."}
+          </s-banner>
+        </s-section>
+      </s-page>
+    );
+  }
+
+  return (
+    <s-page heading="Error">
+      <s-section>
+        <s-banner heading="Unexpected error" tone="critical">
+          An unexpected error occurred. Please reload the page.
+        </s-banner>
+      </s-section>
+    </s-page>
+  );
+}
+```
+
+---
+
+## 5. Service Layer Error Handling
+
+### 5.1 Custom Error Classes
+
+```javascript
+// app/utils/errors.js
+
+/**
+ * @enum {string}
+ */
+export const ErrorType = Object.freeze({
+  VALIDATION: "VALIDATION_ERROR",
+  AUTHENTICATION: "AUTHENTICATION_ERROR",
+  AUTHORIZATION: "AUTHORIZATION_ERROR",
+  BUSINESS: "BUSINESS_ERROR",
+  EXTERNAL_API: "EXTERNAL_API_ERROR",
+  SYSTEM: "SYSTEM_ERROR",
+});
+
+/** @type {Record<string, number>} */
+const STATUS_CODE_MAP = {
+  [ErrorType.VALIDATION]: 400,
+  [ErrorType.AUTHENTICATION]: 401,
+  [ErrorType.AUTHORIZATION]: 403,
+  [ErrorType.BUSINESS]: 422,
+  [ErrorType.EXTERNAL_API]: 502,
+  [ErrorType.SYSTEM]: 500,
+};
+
+export class AppError extends Error {
+  /**
+   * @param {object} params
+   * @param {string} params.type - One of ErrorType values
+   * @param {string} params.message
+   * @param {number} [params.statusCode]
+   * @param {string} [params.code]
+   * @param {object} [params.context]
+   * @param {Error} [params.cause]
+   * @param {boolean} [params.isOperational]
+   */
+  constructor({
+    type,
+    message,
+    statusCode,
+    code,
+    context = {},
+    cause,
+    isOperational = true,
+  }) {
+    super(message);
+    this.name = "AppError";
+    this.type = type;
+    this.statusCode = statusCode ?? STATUS_CODE_MAP[type] ?? 500;
+    this.code = code ?? type;
+    this.context = context;
+    this.isOperational = isOperational;
+
+    if (cause) {
+      this.cause = cause;
+    }
+
+    Error.captureStackTrace(this, this.constructor);
+  }
+
+  /**
+   * Returns a sanitized error object safe for client consumption.
+   * NEVER includes stack traces, internal IDs, or sensitive context.
+   * @returns {object}
+   */
+  toClientResponse() {
+    const response = {
+      type: this.type,
+      message: this.message,
+      code: this.code,
+    };
+
+    if (this.context.retryable !== undefined) {
+      response.retryable = this.context.retryable;
+    }
+
+    return response;
+  }
+}
+
+// --- Convenience factory functions ---
+
+/**
+ * @param {string} message
+ * @param {Record<string, string | string[]>} [fields]
+ * @returns {AppError}
+ */
+export function validationError(message, fields) {
+  return new AppError({
+    type: ErrorType.VALIDATION,
+    message,
+    context: { fields },
+  });
+}
+
+/**
+ * @param {string} [message]
+ * @returns {AppError}
+ */
+export function authenticationError(message) {
+  return new AppError({
+    type: ErrorType.AUTHENTICATION,
+    message: message ?? "Authentication required.",
+    code: "AUTH_REQUIRED",
+  });
+}
+
+/**
+ * @param {string} message
+ * @param {string} code
+ * @returns {AppError}
+ */
+export function businessError(message, code) {
+  return new AppError({
+    type: ErrorType.BUSINESS,
+    message,
+    code,
+  });
+}
+
+/**
+ * @param {string} message
+ * @param {string} source
+ * @param {Error} [cause]
+ * @param {boolean} [retryable=false]
+ * @returns {AppError}
+ */
+export function externalApiError(message, source, cause, retryable = false) {
+  return new AppError({
+    type: ErrorType.EXTERNAL_API,
+    message,
+    code: "EXTERNAL_API_FAILURE",
+    context: { source, retryable },
+    cause,
+  });
+}
+
+/**
+ * @param {string} message
+ * @param {Error} [cause]
+ * @returns {AppError}
+ */
+export function systemError(message, cause) {
+  return new AppError({
+    type: ErrorType.SYSTEM,
+    message,
+    cause,
+    isOperational: false,
+  });
+}
+```
+
+### 5.2 Service Layer Usage
+
+```javascript
+// app/services/product.server.js
+import { AppError, ErrorType, businessError, externalApiError } from "~/utils/errors";
+import { handleShopifyGraphQLResponse } from "~/utils/shopify-errors.server";
+import { logger } from "~/utils/logger.server";
+import { db } from "~/db.server";
+
+const PRODUCT_CREATE_MUTATION = `#graphql
+  mutation productCreate($input: ProductInput!) {
+    productCreate(input: $input) {
+      product {
+        id
+        title
+      }
+      userErrors {
+        field
+        message
+        code
+      }
+    }
+  }
+`;
+
+export class ProductService {
+  /**
+   * @param {object} admin - Shopify Admin API context
+   * @param {string} shop - Shop domain
+   * @param {{ title: string, description: string }} input
+   */
+  static async create(admin, shop, input) {
+    // Business rule enforcement
+    const existingCount = await db.product.count({ where: { shop } });
+    const plan = await db.shopPlan.findUnique({ where: { shop } });
+
+    if (!plan) {
+      throw businessError("Shop plan not found.", "PLAN_NOT_FOUND");
+    }
+
+    if (existingCount >= plan.productLimit) {
+      throw businessError(
+        `Cannot create more than ${plan.productLimit} products on the ${plan.name} plan.`,
+        "PLAN_LIMIT_EXCEEDED"
+      );
+    }
+
+    // External API call
+    let response;
+    try {
+      response = await admin.graphql(PRODUCT_CREATE_MUTATION, {
+        variables: { input },
+      });
+    } catch (error) {
+      throw externalApiError(
+        "Failed to create product via Shopify API.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true
+      );
+    }
+
+    const body = await response.json();
+
+    // Handle GraphQL-level errors
+    const product = handleShopifyGraphQLResponse(body, "productCreate", {
+      shop,
+      operation: "product.create",
+    });
+
+    // Persist to local database
+    try {
+      await db.product.create({
+        data: {
+          shopifyId: product.id,
+          title: product.title,
+          shop,
+        },
+      });
+    } catch (dbError) {
+      logger.error({
+        type: "SYSTEM_ERROR",
+        message: "Failed to persist product to local database",
+        shop,
+        shopifyId: product.id,
+        error: dbError instanceof Error ? dbError.message : "Unknown",
+      });
+
+      throw new AppError({
+        type: ErrorType.SYSTEM,
+        message: "Product created in Shopify but failed to save locally.",
+        code: "DB_SYNC_FAILURE",
+        context: { shop, shopifyId: product.id },
+        cause: dbError instanceof Error ? dbError : undefined,
+      });
+    }
+
+    return product;
+  }
+
+  /**
+   * @param {object} admin - Shopify Admin API context
+   * @param {string} shop - Shop domain
+   */
+  static async list(admin, shop) {
+    try {
+      const products = await db.product.findMany({
+        where: { shop },
+        orderBy: { createdAt: "desc" },
+      });
+      return products;
+    } catch (error) {
+      throw new AppError({
+        type: ErrorType.SYSTEM,
+        message: "Failed to fetch products.",
+        context: { shop },
+        cause: error instanceof Error ? error : undefined,
+      });
+    }
+  }
+}
+```
+
+---
+
+## 6. Shopify GraphQL Error Handling
+
+Shopify GraphQL responses contain two distinct error vectors. Both MUST be handled.
+
+### 6.1 `errors` vs `userErrors`
+
+| Field | Meaning | Example |
+|-------|---------|---------|
+| `errors` | Top-level GraphQL execution errors — invalid queries, auth failures, internal server errors | `"Access denied"` |
+| `userErrors` | Mutation-specific business errors — invalid input, constraint violations | `"Title can't be blank"` |
+
+### 6.2 GraphQL Error Handling Utility
+
+```javascript
+// app/utils/shopify-errors.server.js
+import { AppError, ErrorType, externalApiError } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+/**
+ * Handles a Shopify GraphQL response.
+ *
+ * MUST be called after every GraphQL mutation.
+ * Throws AppError on failure — NEVER returns raw error data.
+ *
+ * @param {object} response - Parsed JSON from Shopify GraphQL
+ * @param {string} mutationKey - The mutation name (e.g., "productCreate")
+ * @param {object} [context={}] - Additional context for logging
+ * @returns {object} The mutation result data
+ */
+export function handleShopifyGraphQLResponse(response, mutationKey, context = {}) {
+  // 1. Handle top-level GraphQL errors
+  if (response.errors && response.errors.length > 0) {
+    const firstError = response.errors[0];
+
+    logger.error({
+      type: "EXTERNAL_API_ERROR",
+      message: `Shopify GraphQL error: ${firstError.message}`,
+      mutationKey,
+      errors: response.errors,
+      ...context,
+    });
+
+    // Detect throttling
+    const isThrottled =
+      firstError.extensions?.code === "THROTTLED" ||
+      firstError.message.includes("Throttled");
+
+    if (isThrottled) {
+      throw new AppError({
+        type: ErrorType.EXTERNAL_API,
+        message: "Shopify API rate limit exceeded. Please retry.",
+        code: "SHOPIFY_RATE_LIMITED",
+        context: { ...context, source: "shopify_admin_api", retryable: true },
+      });
+    }
+
+    throw externalApiError(
+      `Shopify API error: ${firstError.message}`,
+      "shopify_admin_api"
+    );
+  }
+
+  // 2. Extract mutation data
+  const mutationData = response.data?.[mutationKey];
+
+  if (!mutationData) {
+    throw externalApiError(
+      `No data returned for mutation: ${mutationKey}`,
+      "shopify_admin_api"
+    );
+  }
+
+  // 3. Handle userErrors
+  const userErrors = mutationData.userErrors;
+
+  if (userErrors && userErrors.length > 0) {
+    logger.warn({
+      type: "SHOPIFY_USER_ERRORS",
+      message: `Shopify userErrors on ${mutationKey}`,
+      mutationKey,
+      userErrors,
+      ...context,
+    });
+
+    // Flatten into field-level errors
+    const fields = {};
+    for (const err of userErrors) {
+      const fieldPath = err.field?.join(".") ?? "base";
+      fields[fieldPath] = err.message;
+    }
+
+    throw new AppError({
+      type: ErrorType.VALIDATION,
+      message: userErrors[0].message,
+      code: userErrors[0].code ?? "SHOPIFY_VALIDATION",
+      context: { ...context, fields, source: "shopify_admin_api" },
+    });
+  }
+
+  // 4. Extract result (e.g., `productCreate.product`)
+  const { userErrors: _discarded, ...resultData } = mutationData;
+  const resultKeys = Object.keys(resultData);
+
+  if (resultKeys.length === 1) {
+    return resultData[resultKeys[0]];
+  }
+
+  return resultData;
+}
+```
+
+### 6.3 Rate Limit Retry Strategy
+
+```javascript
+// app/utils/shopify-retry.server.js
+import { logger } from "~/utils/logger.server";
+
+const DEFAULT_RETRY_CONFIG = {
+  maxRetries: 3,
+  baseDelayMs: 1000,
+  maxDelayMs: 30000,
+};
+
+/**
+ * Executes an async function with exponential backoff retry.
+ *
+ * @param {() => Promise<*>} fn - The async function to execute
+ * @param {object} [config={}] - Retry configuration overrides
+ * @param {object} [context={}] - Extra context for logging
+ * @returns {Promise<*>}
+ */
+export async function withRetry(fn, config = {}, context = {}) {
+  const { maxRetries, baseDelayMs, maxDelayMs } = {
+    ...DEFAULT_RETRY_CONFIG,
+    ...config,
+  };
+
+  let lastError;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+
+      const isRetryable =
+        error instanceof Error &&
+        ("retryable" in error || lastError.message.includes("THROTTLED"));
+
+      if (!isRetryable || attempt === maxRetries) {
+        throw lastError;
+      }
+
+      const delay = Math.min(
+        baseDelayMs * Math.pow(2, attempt) + Math.random() * 1000,
+        maxDelayMs
+      );
+
+      logger.warn({
+        message: `Retry attempt ${attempt + 1}/${maxRetries}`,
+        delay,
+        ...context,
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+
+  throw lastError;
+}
+```
+
+---
+
+## 7. Validation Error Handling
+
+### 7.1 Schema-Based Validation with Zod
+
+```javascript
+// app/schemas/product.schema.js
+import { z } from "zod";
+
+export const productSchema = z.object({
+  title: z
+    .string()
+    .min(1, "Title is required")
+    .max(255, "Title must be 255 characters or less"),
+  description: z
+    .string()
+    .max(5000, "Description must be 5000 characters or less")
+    .optional()
+    .default(""),
+  price: z
+    .string()
+    .transform((val) => parseFloat(val))
+    .refine((val) => !isNaN(val) && val >= 0, "Price must be a positive number"),
+  status: z.enum(["ACTIVE", "DRAFT", "ARCHIVED"]).default("DRAFT"),
+});
+```
+
+### 7.2 Validation Helper
+
+```javascript
+// app/utils/validation.server.js
+/**
+ * Validates input against a Zod schema, returning a structured result.
+ *
+ * @param {import("zod").ZodSchema} schema
+ * @param {unknown} input
+ * @returns {{ success: true, data: * } | { success: false, errors: object, message: string }}
+ */
+export function validateInput(schema, input) {
+  const result = schema.safeParse(input);
+
+  if (result.success) {
+    return { success: true, data: result.data };
+  }
+
+  return {
+    success: false,
+    errors: result.error.flatten().fieldErrors,
+    message: "Validation failed",
+  };
+}
+
+/**
+ * Flattens Zod errors into a single-level field → message map.
+ *
+ * @param {import("zod").ZodError} error
+ * @returns {Record<string, string>}
+ */
+export function flattenZodErrors(error) {
+  const flat = {};
+  for (const issue of error.issues) {
+    const path = issue.path.join(".");
+    if (!flat[path]) {
+      flat[path] = issue.message;
+    }
+  }
+  return flat;
+}
+```
+
+---
+
+## 8. Webhook Error Handling
+
+### 8.1 HMAC Verification
+
+```javascript
+// app/utils/webhook.server.js
+import crypto from "crypto";
+import { authenticationError } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+/**
+ * Verifies the HMAC signature on a Shopify webhook request.
+ * Throws on failure — NEVER returns false.
+ *
+ * @param {string} body - Raw request body
+ * @param {string | null} hmacHeader - X-Shopify-Hmac-Sha256 header
+ * @param {string} secret - Shopify API secret
+ */
+export function verifyWebhookHMAC(body, hmacHeader, secret) {
+  if (!hmacHeader) {
+    logger.error({
+      type: "AUTHENTICATION_ERROR",
+      message: "Missing HMAC header on webhook request",
+    });
+    throw authenticationError("Invalid webhook signature.");
+  }
+
+  const generatedHash = crypto
+    .createHmac("sha256", secret)
+    .update(body, "utf8")
+    .digest("base64");
+
+  const isValid = crypto.timingSafeEqual(
+    Buffer.from(generatedHash),
+    Buffer.from(hmacHeader)
+  );
+
+  if (!isValid) {
+    logger.error({
+      type: "AUTHENTICATION_ERROR",
+      message: "HMAC verification failed for webhook",
+    });
+    throw authenticationError("Invalid webhook signature.");
+  }
+}
+```
+
+### 8.2 Webhook Handler with Idempotency
+
+```javascript
+// app/routes/webhooks.jsx
+import { db } from "~/db.server";
+import { verifyWebhookHMAC } from "~/utils/webhook.server";
+import { logger } from "~/utils/logger.server";
+
+export async function action({ request }) {
+  const topic = request.headers.get("X-Shopify-Topic") ?? "unknown";
+  const shop = request.headers.get("X-Shopify-Shop-Domain") ?? "unknown";
+  const webhookId =
+    request.headers.get("X-Shopify-Webhook-Id") ?? crypto.randomUUID();
+
+  try {
+    const body = await request.text();
+    const hmac = request.headers.get("X-Shopify-Hmac-Sha256");
+
+    // 1. Verify authenticity
+    verifyWebhookHMAC(body, hmac, process.env.SHOPIFY_API_SECRET);
+
+    // 2. Idempotency check — prevent re-processing
+    const existing = await db.webhookLog.findUnique({
+      where: { webhookId },
+    });
+
+    if (existing) {
+      logger.info({
+        message: "Duplicate webhook skipped",
+        webhookId,
+        topic,
+        shop,
+      });
+      return new Response("OK", { status: 200 });
+    }
+
+    // 3. Record webhook receipt BEFORE processing
+    await db.webhookLog.create({
+      data: {
+        webhookId,
+        topic,
+        shop,
+        payload: body,
+        status: "PROCESSING",
+      },
+    });
+
+    // 4. Process webhook
+    const payload = JSON.parse(body);
+    await processWebhook(topic, shop, payload);
+
+    // 5. Mark as completed
+    await db.webhookLog.update({
+      where: { webhookId },
+      data: { status: "COMPLETED" },
+    });
+
+    return new Response("OK", { status: 200 });
+  } catch (error) {
+    logger.error({
+      type: "WEBHOOK_ERROR",
+      message:
+        error instanceof Error
+          ? error.message
+          : "Webhook processing failed",
+      topic,
+      shop,
+      webhookId,
+      stack: error instanceof Error ? error.stack : undefined,
+    });
+
+    // Update log to failed status
+    await db.webhookLog
+      .update({
+        where: { webhookId },
+        data: { status: "FAILED" },
+      })
+      .catch(() => {});
+
+    // ALWAYS return 200 to Shopify to prevent excessive retries for non-transient errors
+    // Shopify will retry on 4xx/5xx — only return error if you WANT a retry
+    return new Response("OK", { status: 200 });
+  }
+}
+
+/**
+ * @param {string} topic
+ * @param {string} shop
+ * @param {object} payload
+ */
+async function processWebhook(topic, shop, payload) {
+  switch (topic) {
+    case "products/update":
+      // Handle product update
+      break;
+    case "app/uninstalled":
+      // Handle app uninstall — cleanup shop data
+      break;
+    default:
+      logger.warn({ message: `Unhandled webhook topic: ${topic}`, shop });
+  }
+}
+```
+
+---
+
+## 9. Logging Strategy
+
+### 9.1 Structured Logger
+
+ALL logs MUST be structured JSON. Console.log is FORBIDDEN in production code.
+
+```javascript
+// app/utils/logger.server.js
+
+class Logger {
+  /**
+   * @param {"debug" | "info" | "warn" | "error" | "fatal"} level
+   * @param {object} data
+   */
+  _write(level, data) {
+    const entry = {
+      level,
+      timestamp: new Date().toISOString(),
+      ...data,
+    };
+
+    const output = JSON.stringify(entry);
+
+    switch (level) {
+      case "error":
+      case "fatal":
+        console.error(output);
+        break;
+      case "warn":
+        console.warn(output);
+        break;
+      default:
+        console.log(output);
+    }
+  }
+
+  /** @param {object} data */
+  debug(data) {
+    if (process.env.NODE_ENV !== "production") {
+      this._write("debug", { message: "", ...data });
+    }
+  }
+
+  /** @param {object & { message: string }} data */
+  info(data) {
+    this._write("info", data);
+  }
+
+  /** @param {object & { message: string }} data */
+  warn(data) {
+    this._write("warn", data);
+  }
+
+  /** @param {object & { message: string }} data */
+  error(data) {
+    this._write("error", data);
+  }
+
+  /** @param {object & { message: string }} data */
+  fatal(data) {
+    this._write("fatal", data);
+  }
+}
+
+export const logger = new Logger();
+```
+
+### 9.2 Required Log Fields
+
+Every error log entry MUST include:
+
+| Field | Description | Required |
+|-------|-------------|----------|
+| `type` | Error classification (`VALIDATION_ERROR`, `SYSTEM_ERROR`, etc.) | ALWAYS |
+| `message` | Human-readable error description | ALWAYS |
+| `shop` | Shop domain for multi-tenant context | ALWAYS (when available) |
+| `route` | Route name where the error occurred | ALWAYS |
+| `requestId` | Unique request identifier for tracing | ALWAYS |
+| `timestamp` | ISO 8601 timestamp | ALWAYS (auto-generated) |
+| `stack` | Stack trace (for SYSTEM_ERROR only) | Internal logs only — NEVER in responses |
+| `code` | Machine-readable error code | When applicable |
+
+### 9.3 Logging Example in Context
+
+```javascript
+// Usage in a loader
+logger.error({
+  type: "EXTERNAL_API_ERROR",
+  message: "Failed to fetch orders from Shopify",
+  shop: "example-store.myshopify.com",
+  route: "orders.loader",
+  requestId: "req_7f8a9b2c",
+  statusCode: 429,
+  retryable: true,
+  responseTime: 2340,
+});
+```
+
+Output:
+```json
+{
+  "level": "error",
+  "timestamp": "2026-04-04T10:30:45.123Z",
+  "type": "EXTERNAL_API_ERROR",
+  "message": "Failed to fetch orders from Shopify",
+  "shop": "example-store.myshopify.com",
+  "route": "orders.loader",
+  "requestId": "req_7f8a9b2c",
+  "statusCode": 429,
+  "retryable": true,
+  "responseTime": 2340
+}
+```
+
+---
+
+## 10. Monitoring & Observability
+
+### 10.1 Error Tracking (Sentry)
+
+```javascript
+// app/utils/sentry.server.js
+import * as Sentry from "@sentry/node";
+import { AppError } from "~/utils/errors";
+
+export function initSentry() {
+  Sentry.init({
+    dsn: process.env.SENTRY_DSN,
+    environment: process.env.NODE_ENV,
+    tracesSampleRate: process.env.NODE_ENV === "production" ? 0.1 : 1.0,
+    beforeSend(event, hint) {
+      const error = hint.originalException;
+
+      // Do NOT send operational errors (validation, business) to Sentry
+      if (error instanceof AppError && error.isOperational) {
+        return null;
+      }
+
+      return event;
+    },
+  });
+}
+
+/**
+ * @param {Error} error
+ * @param {object} [context={}]
+ */
+export function captureError(error, context = {}) {
+  Sentry.withScope((scope) => {
+    if (context.shop) scope.setTag("shop", String(context.shop));
+    if (context.route) scope.setTag("route", String(context.route));
+    if (context.requestId) scope.setTag("requestId", String(context.requestId));
+    scope.setExtras(context);
+    Sentry.captureException(error);
+  });
+}
+```
+
+### 10.2 Metrics (Grafana / Prometheus)
+
+Track these metrics. NEVER skip any:
+
+| Metric | Type | Description |
+|--------|------|-------------|
+| `http_request_duration_seconds` | Histogram | Request latency per route |
+| `http_request_errors_total` | Counter | Total errors by type and route |
+| `shopify_api_calls_total` | Counter | Shopify API calls by operation |
+| `shopify_api_errors_total` | Counter | Shopify API errors by error code |
+| `shopify_api_rate_limit_hits` | Counter | Rate limit 429 responses |
+| `webhook_processing_duration_seconds` | Histogram | Webhook handling latency |
+| `webhook_failures_total` | Counter | Failed webhooks by topic |
+| `background_job_failures_total` | Counter | Failed BullMQ jobs by queue |
+
+### 10.3 Alerting Rules
+
+| Condition | Severity | Action |
+|-----------|----------|--------|
+| Error rate > 5% of requests in 5min | WARNING | Slack notification |
+| Error rate > 15% of requests in 5min | CRITICAL | PagerDuty + Slack |
+| Shopify rate limit hits > 50 in 1min | WARNING | Scale back requests |
+| SYSTEM_ERROR count > 10 in 5min | CRITICAL | Immediate investigation |
+| Webhook failure rate > 10% in 15min | WARNING | Check webhook processing |
+| Zero successful requests in 5min | CRITICAL | Service health check |
+
+---
+
+## 11. Retry & Recovery Strategy
+
+### 11.1 When to Retry
+
+| Error Type | Retry? | Strategy |
+|------------|--------|----------|
+| Validation | NEVER | Return error immediately |
+| Authentication | NEVER | Redirect to auth flow |
+| Authorization | NEVER | Return 403 |
+| Business Logic | NEVER | Return error with context |
+| Shopify 429 (Rate Limit) | ALWAYS | Exponential backoff |
+| Shopify 5xx | Yes (max 3) | Exponential backoff |
+| Network Timeout | Yes (max 3) | Exponential backoff |
+| Database Connection Lost | Yes (max 2) | Linear backoff |
+| Webhook Processing | NEVER inline | Queue for background retry |
+
+### 11.2 Exponential Backoff
+
+```
+Attempt 1: wait 1s  + jitter
+Attempt 2: wait 2s  + jitter
+Attempt 3: wait 4s  + jitter
+Attempt 4: wait 8s  + jitter
+Max delay: 30s
+Jitter: random 0–1000ms
+```
+
+### 11.3 Queue-Based Retries (BullMQ)
+
+```javascript
+// app/jobs/sync-product.job.js
+import { Queue, Worker } from "bullmq";
+import { logger } from "~/utils/logger.server";
+
+const syncQueue = new Queue("product-sync", {
+  connection: { host: process.env.REDIS_HOST, port: 6379 },
+  defaultJobOptions: {
+    attempts: 5,
+    backoff: {
+      type: "exponential",
+      delay: 2000,
+    },
+    removeOnComplete: 1000,
+    removeOnFail: 5000,
+  },
+});
+
+const syncWorker = new Worker(
+  "product-sync",
+  async (job) => {
+    const { shop, productId } = job.data;
+
+    logger.info({
+      message: "Processing product sync",
+      shop,
+      productId,
+      attempt: job.attemptsMade + 1,
+    });
+
+    // Business logic here — throw to trigger retry
+    await syncProductToShopify(shop, productId);
+  },
+  {
+    connection: { host: process.env.REDIS_HOST, port: 6379 },
+  }
+);
+
+syncWorker.on("failed", (job, error) => {
+  logger.error({
+    type: "JOB_FAILURE",
+    message: `Product sync failed after ${job?.attemptsMade} attempts`,
+    shop: job?.data.shop,
+    productId: job?.data.productId,
+    error: error.message,
+    willRetry: (job?.attemptsMade ?? 0) < 5,
+  });
+});
+
+export { syncQueue };
+```
+
+---
+
+## 12. Security Rules
+
+1. **NEVER expose stack traces** in any response — regardless of environment. Stack traces are for internal logs ONLY.
+2. **NEVER include raw database errors** in responses. Wrap all Prisma/SQL errors in generic messages.
+3. **NEVER leak API tokens, secrets, or session data** in error messages or logs.
+4. **ALWAYS sanitize error messages** before sending to the client. Strip file paths, line numbers, and internal identifiers.
+5. **NEVER log full request bodies** that may contain credentials, payment info, or PII.
+6. **ALWAYS use `crypto.timingSafeEqual`** for HMAC comparisons — NEVER use `===`.
+7. **NEVER return different error messages** for "user not found" vs "wrong password" — use a generic "Invalid credentials" message to prevent enumeration.
+8. **ALWAYS set `isOperational`** to `false` for system errors so they can be distinguished from expected business errors in monitoring.
+
+---
+
+## 13. UI Error Handling
+
+### 13.1 Error Display Patterns
+
+The UI MUST use Shopify Polaris web components to display errors. NEVER use raw HTML, custom error UIs, or Polaris React.
+
+| Error Type | Polaris Web Component | Placement |
+|------------|----------------------|-----------|
+| Validation | `<s-text-field error="...">` | Built into the field via `error` attribute |
+| Business Error | `<s-banner>` (tone="warning") | Top of the form or section |
+| System Error | `<s-banner>` (tone="critical") | Top of the page |
+| Success with caveat | `<s-banner>` (tone="info") | Top of the section |
+| Transient feedback | `shopify.toast.show()` | App Bridge floating notification |
+| Permission error | `<s-banner>` (tone="critical") + redirect | Full page |
+
+### 13.2 Form Error Rendering
+
+```javascript
+// app/components/ProductForm.jsx
+import { useActionData } from "react-router";
+
+export default function ProductForm() {
+  const actionData = useActionData();
+
+  const errors = actionData && !actionData.success ? actionData.error : null;
+  const fieldErrors = errors?.fields ?? {};
+
+  return (
+    <s-page heading="Create Product">
+      <s-section>
+        {errors && errors.type !== "VALIDATION_ERROR" && (
+          <s-banner
+            heading={errors.message}
+            tone={errors.type === "SYSTEM_ERROR" ? "critical" : "warning"}
+          />
+        )}
+
+        <s-card>
+          <form method="post">
+            <s-stack gap="base">
+              <s-text-field
+                label="Title"
+                name="title"
+                error={fieldErrors.title?.[0] ?? ""}
+              />
+              <s-text-field
+                label="Price"
+                name="price"
+                type="number"
+                error={fieldErrors.price?.[0] ?? ""}
+              />
+              <s-button variant="primary" submit>
+                Create Product
+              </s-button>
+            </s-stack>
+          </form>
+        </s-card>
+      </s-section>
+    </s-page>
+  );
+}
+```
+
+### 13.3 Toast Notifications via App Bridge
+
+```javascript
+// Use shopify.toast.show() for transient feedback — NEVER build custom toast UI
+
+// Success toast
+shopify.toast.show("Product saved successfully.");
+
+// Error toast
+shopify.toast.show("Failed to save product.", { isError: true });
+```
+
+---
+
+## 14. Anti-Patterns
+
+These are FORBIDDEN. Any occurrence in code review MUST be rejected.
+
+### 14.1 Swallowing Errors
+
+```javascript
+// ❌ FORBIDDEN — error is lost entirely
+try {
+  await doSomething();
+} catch (e) {
+  // silently ignored
+}
+```
+
+### 14.2 Console.log-Only Error Handling
+
+```javascript
+// ❌ FORBIDDEN — no classification, no structure, invisible in production
+try {
+  await doSomething();
+} catch (e) {
+  console.log("error:", e);
+}
+```
+
+### 14.3 Exposing Raw Errors to Client
+
+```javascript
+// ❌ FORBIDDEN — leaks internal details, stack traces, DB schema
+return data({ error: error.message }, { status: 500 });
+
+// ❌ FORBIDDEN — leaks Prisma error details
+return data({ error: String(error) }, { status: 500 });
+```
+
+### 14.4 Mixing UI and Backend Error Logic
+
+```javascript
+// ❌ FORBIDDEN — service layer must NEVER know about Polaris, Toast, or Banner
+export async function createProduct() {
+  try {
+    await api.create();
+  } catch (e) {
+    showToast("Error!"); // UI logic in service layer
+  }
+}
+```
+
+### 14.5 Untyped Error Throwing
+
+```javascript
+// ❌ FORBIDDEN — raw strings or generic Error
+throw new Error("Something went wrong");
+throw "fail";
+
+// ✅ REQUIRED — always throw typed AppError
+throw new AppError({
+  type: ErrorType.BUSINESS,
+  message: "Product limit exceeded.",
+  code: "PLAN_LIMIT_EXCEEDED",
+});
+```
+
+### 14.6 Catching Without Re-Throwing
+
+```javascript
+// ❌ FORBIDDEN — error is caught and converted to a default value silently
+async function getProducts() {
+  try {
+    return await fetchProducts();
+  } catch {
+    return []; // caller has no idea there was an error
+  }
+}
+```
+
+### 14.7 No Request Context in Logs
+
+```javascript
+// ❌ FORBIDDEN — missing shop, route, requestId
+logger.error({ message: "Something failed" });
+
+// ✅ REQUIRED — full context
+logger.error({
+  type: "SYSTEM_ERROR",
+  message: "Something failed",
+  shop: session.shop,
+  route: "products.loader",
+  requestId: "req_abc123",
+});
+```
+
+### 14.8 Returning 200 for Errors
+
+```javascript
+// ❌ FORBIDDEN — client cannot distinguish success from failure
+return data({ error: "Not found" }); // status 200
+
+// ✅ REQUIRED — correct status code
+return data(
+  { success: false, error: { type: "BUSINESS_ERROR", message: "Not found" } },
+  { status: 404 }
+);
+```

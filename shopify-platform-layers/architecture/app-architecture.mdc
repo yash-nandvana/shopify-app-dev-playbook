@@ -1,0 +1,1218 @@
+---
+description: App Architecture — Complete system architecture for Shopify embedded apps covering UI, routing, API, service, data, cache, queue, and infrastructure layers using React Router v7 framework mode (JavaScript only).
+globs: ["app/**/*.jsx", "app/**/*.js", "app/**/*.server.js"]
+alwaysApply: false
+---
+
+# App Architecture
+
+## Governing Principle
+
+A Shopify embedded app is a stateless, horizontally-scalable, multi-tenant SaaS system. Every architectural decision MUST optimize for:
+
+1. **Multi-tenant isolation** — shop-scoped data access at every layer
+2. **Statelessness** — zero server-local state, session via JWT
+3. **Horizontal scaling** — add servers without coordination
+4. **Layer separation** — each layer has ONE job
+
+---
+
+## 1. Architecture Overview
+
+| Layer | Responsibility | Technology | Files |
+|---|---|---|---|
+| **UI Layer** | Render interfaces, capture input | Polaris web components | `app/routes/*.jsx` (JSX return) |
+| **Routing Layer** | URL → component mapping, data loading | React Router v7 | `app/routes/*.jsx` |
+| **API Layer** | Authentication, request delegation, response shaping | `loader` / `action` | `app/routes/*.jsx` (exports) |
+| **Service Layer** | Business logic, validation, orchestration | Plain JavaScript modules | `app/services/*.server.js` |
+| **GraphQL Layer** | Shopify Admin API queries and mutations | `admin.graphql` client | `app/graphql/*.server.js` |
+| **Validation Layer** | Input validation, schema enforcement | Pure functions | `app/validators/*.server.js` |
+| **Data Layer** | App-specific persistence | Prisma ORM + PostgreSQL | `app/db/*.server.js` |
+| **Cache Layer** | Hot data caching, rate limit buffering | Redis | `app/services/cache.server.js` |
+| **Queue Layer** | Async processing, webhook handling | BullMQ + Redis | `app/jobs/*.server.js` |
+| **Infrastructure Layer** | Traffic routing, SSL, scaling | CDN + LB + App Servers | Deployment config |
+
+---
+
+## 2. System Architecture Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              INTERNET                                       │
+│                                                                             │
+│  ┌─────────────┐     ┌───────────────────────────────────────────────┐     │
+│  │ Merchant     │     │ Shopify Admin                                │     │
+│  │ Browser      │────▶│ (App Bridge Embedded iFrame)                 │     │
+│  └─────────────┘     └──────────────────┬────────────────────────────┘     │
+│                                          │                                   │
+│                                          │ Session Token (JWT)               │
+│                                          ▼                                   │
+│  ┌──────────────────────────────────────────────────────────────────────┐   │
+│  │ CDN (Cloudflare / Vercel Edge)                                      │   │
+│  │ ├── Static assets (JS, CSS, images)                                 │   │
+│  │ └── Edge caching for public routes                                  │   │
+│  └──────────────────────────────┬───────────────────────────────────────┘   │
+│                                  │                                           │
+│                                  ▼                                           │
+│  ┌──────────────────────────────────────────────────────────────────────┐   │
+│  │ Load Balancer (nginx / ALB / Cloud Run)                             │   │
+│  │ ├── Health checks                                                   │   │
+│  │ ├── SSL termination                                                 │   │
+│  │ └── Round-robin to app instances                                    │   │
+│  └────────┬─────────────┬─────────────┬────────────────────────────────┘   │
+│           │             │             │                                      │
+│           ▼             ▼             ▼                                      │
+│  ┌─────────────┐┌─────────────┐┌─────────────┐                             │
+│  │ App Server 1││ App Server 2││ App Server N│    (Stateless, identical)    │
+│  │             ││             ││             │                               │
+│  │ React       ││ React       ││ React       │                              │
+│  │ Router v7   ││ Router v7   ││ Router v7   │                              │
+│  │             ││             ││             │                               │
+│  │ ┌─────────┐ ││ ┌─────────┐ ││ ┌─────────┐ │                             │
+│  │ │ Routes  │ ││ │ Routes  │ ││ │ Routes  │ │                              │
+│  │ │ Services│ ││ │ Services│ ││ │ Services│ │                              │
+│  │ │ GraphQL │ ││ │ GraphQL │ ││ │ GraphQL │ │                              │
+│  │ └─────────┘ ││ └─────────┘ ││ └─────────┘ │                             │
+│  └──────┬──────┘└──────┬──────┘└──────┬──────┘                              │
+│         │              │              │                                      │
+│         └──────────────┼──────────────┘                                      │
+│                        │                                                     │
+│         ┌──────────────┼──────────────────────────┐                         │
+│         │              │                          │                          │
+│         ▼              ▼                          ▼                          │
+│  ┌─────────────┐┌─────────────┐           ┌─────────────┐                  │
+│  │ PostgreSQL  ││ Redis       │           │ Shopify     │                   │
+│  │ (Prisma)    ││ (Cache +    │           │ Admin       │                   │
+│  │             ││  BullMQ)    │           │ GraphQL API │                   │
+│  │ App data    ││ Sessions    │           │             │                   │
+│  │ Sessions    ││ Cache       │           │ Products    │                   │
+│  │ Webhooks    ││ Job queues  │           │ Orders      │                   │
+│  │ Analytics   ││ Rate limits │           │ Customers   │                   │
+│  └─────────────┘└─────────────┘           └─────────────┘                  │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 3. Folder Structure
+
+```
+app/
+├── routes/                         ← Route modules (THIN — auth + delegate)
+│   ├── app.jsx                     ← Layout route: shared authentication
+│   ├── app._index.jsx              ← Homepage: dashboard, metrics
+│   ├── app.products.jsx            ← Product index: list, search, filter
+│   ├── app.product.$id.jsx         ← Product detail: view, edit, delete
+│   ├── app.product.new.jsx         ← Product create
+│   ├── app.settings.jsx            ← Settings: toggles, config
+│   ├── auth.$.jsx                  ← OAuth callback (managed by Shopify)
+│   └── webhooks.jsx                ← Webhook receiver
+│
+├── services/                       ← Business logic (server-only)
+│   ├── product.server.js           ← Product operations
+│   ├── order.server.js             ← Order operations
+│   ├── settings.server.js          ← Settings management
+│   ├── sync.server.js              ← Data synchronization
+│   ├── analytics.server.js         ← Metrics computation
+│   └── cache.server.js             ← Cache operations (get/set/invalidate)
+│
+├── validators/                     ← Input validation (server-only)
+│   ├── product.server.js           ← Product input validation
+│   ├── settings.server.js          ← Settings input validation
+│   └── common.server.js            ← Shared validation rules
+│
+├── graphql/                        ← Shopify GraphQL queries/mutations
+│   ├── client.server.js            ← Centralized executeGraphQL utility
+│   ├── products.server.js          ← Product queries and mutations
+│   ├── orders.server.js            ← Order queries and mutations
+│   └── shop.server.js              ← Shop-level queries
+│
+├── db/                             ← Database access (Prisma)
+│   ├── prisma.server.js            ← Prisma client singleton
+│   ├── product.server.js           ← Product DB operations
+│   ├── settings.server.js          ← Settings DB operations
+│   └── webhook-log.server.js       ← Webhook log DB operations
+│
+├── jobs/                           ← Background job definitions
+│   ├── queue.server.js             ← Queue + Worker setup
+│   ├── sync-products.server.js     ← Product sync job processor
+│   ├── process-webhook.server.js   ← Webhook processing job
+│   └── generate-report.server.js   ← Report generation job
+│
+├── shopify.server.js               ← Shopify app configuration
+├── entry.server.jsx                ← Server entry point
+└── root.jsx                        ← Root component
+```
+
+### Folder Rules
+
+| Folder | Suffix | Imports | Does NOT Import |
+|---|---|---|---|
+| `routes/` | `.jsx` | services, validators | graphql, db directly |
+| `services/` | `.server.js` | graphql, db, validators, cache | routes, react-router |
+| `validators/` | `.server.js` | nothing | anything |
+| `graphql/` | `.server.js` | client.server.js | services, db, routes |
+| `db/` | `.server.js` | prisma.server.js | services, routes |
+| `jobs/` | `.server.js` | services, db | routes |
+
+### Import Direction Rule
+
+```
+routes → services → graphql → Shopify API
+                  → db → PostgreSQL
+                  → cache → Redis
+         validators (called from services)
+         jobs → services (reuse same logic)
+```
+
+**NEVER import upward.** Routes NEVER appear in service imports. Services NEVER appear in GraphQL imports.
+
+---
+
+## 4. Layered Architecture Breakdown
+
+### UI Layer — Polaris Web Components
+
+```
+Responsibility: Render interfaces, capture user input
+Contains:       JSX return values in route components
+MUST:           Use ONLY Polaris web components (s-page, s-section, s-button, etc.)
+NEVER:          Contain business logic, API calls, or data transformation
+```
+
+```js
+// UI layer is ONLY the return statement
+export default function ProductIndex({ loaderData }) {
+  const { items, pageInfo } = loaderData;
+
+  return (
+    <s-page heading="Products">
+      <s-button slot="primary-action" variant="primary">
+        Create product
+      </s-button>
+      <s-section padding="none" accessibilityLabel="Products">
+        <s-table>
+          <s-table-header-row>
+            <s-table-header listSlot="primary">Name</s-table-header>
+            <s-table-header listSlot="inline">Status</s-table-header>
+          </s-table-header-row>
+          <s-table-body>
+            {items.map((item) => (
+              <s-table-row key={item.id}>
+                <s-table-cell>
+                  <s-link href={`/app/products/${item.id}`}>{item.title}</s-link>
+                </s-table-cell>
+                <s-table-cell>
+                  <s-badge tone={item.status === "ACTIVE" ? "success" : "info"}>
+                    {item.status}
+                  </s-badge>
+                </s-table-cell>
+              </s-table-row>
+            ))}
+          </s-table-body>
+        </s-table>
+      </s-section>
+    </s-page>
+  );
+}
+```
+
+### Routing Layer — React Router v7
+
+```
+Responsibility: URL-to-component mapping, data loading orchestration
+Contains:       File-based route modules under app/routes/
+MUST:           Export loader (reads), action (writes), default component
+NEVER:          Contain business logic or direct API calls
+```
+
+**Route naming convention:**
+
+| Pattern | URL | Purpose |
+|---|---|---|
+| `app._index.jsx` | `/app` | Homepage |
+| `app.products.jsx` | `/app/products` | Resource index |
+| `app.product.$id.jsx` | `/app/products/:id` | Resource detail |
+| `app.product.new.jsx` | `/app/products/new` | Resource create |
+| `app.settings.jsx` | `/app/settings` | Settings |
+| `webhooks.jsx` | `/webhooks` | Webhook receiver |
+
+### API Layer — Loader / Action
+
+```
+Responsibility: Authenticate, parse request, delegate to service, shape response
+Contains:       loader() and action() exports in route modules
+MUST:           Call authenticate.admin() first, then delegate to service
+NEVER:          Contain validation, transformation, or GraphQL
+```
+
+```js
+// Loader — 10 lines. No business logic.
+export async function loader({ request }) {
+  const { admin, session } = await authenticate.admin(request);
+  const url = new URL(request.url);
+
+  const data = await getProducts(admin, {
+    shop: session.shop,
+    cursor: url.searchParams.get("cursor"),
+    search: url.searchParams.get("q") || "",
+    first: 25,
+  });
+
+  return data;
+}
+```
+
+```js
+// Action — thin intent router
+export async function action({ request, params }) {
+  const { admin, session } = await authenticate.admin(request);
+  const formData = await request.formData();
+  const intent = formData.get("intent");
+
+  switch (intent) {
+    case "save":
+      return await updateProduct(admin, {
+        shop: session.shop,
+        id: params.id,
+        title: formData.get("title"),
+        description: formData.get("description"),
+      });
+    case "delete":
+      await deleteProduct(admin, { shop: session.shop, id: params.id });
+      return { deleted: true };
+    default:
+      throw new Response("Invalid intent", { status: 400 });
+  }
+}
+```
+
+### Service Layer
+
+```
+Responsibility: ALL business logic, validation orchestration, data coordination
+Contains:       Pure functions that operate on data
+MUST:           Receive admin client as argument, scope ALL queries to shop
+NEVER:          Import from react-router, access request objects, know about routes
+```
+
+```js
+// app/services/product.server.js
+import { validateProductInput } from "../validators/product.server";
+import { executeGraphQL } from "../graphql/client.server";
+import { queryProducts, mutateProductUpdate } from "../graphql/products.server";
+import db from "../db/prisma.server";
+
+export async function getProducts(admin, { shop, cursor, search, first }) {
+  const result = await executeGraphQL(admin, queryProducts, {
+    first,
+    after: cursor,
+    query: search || undefined,
+  });
+
+  return {
+    items: result.products.edges.map((edge) => edge.node),
+    pageInfo: result.products.pageInfo,
+    search,
+  };
+}
+
+export async function updateProduct(admin, { shop, id, title, description }) {
+  // Validate
+  const errors = validateProductInput({ title, description });
+  if (errors) return { errors };
+
+  // Mutate via GraphQL
+  const result = await executeGraphQL(admin, mutateProductUpdate, {
+    input: {
+      id: `gid://shopify/Product/${id}`,
+      title: title.trim(),
+      descriptionHtml: description,
+    },
+  });
+
+  // Check userErrors
+  if (result.userErrors?.length > 0) {
+    return { errors: parseUserErrors(result.userErrors) };
+  }
+
+  // Sync to local DB
+  await db.product.upsert({
+    where: { shopifyId_shop: { shopifyId: id, shop } },
+    create: { shopifyId: id, shop, title, updatedAt: new Date() },
+    update: { title, updatedAt: new Date() },
+  });
+
+  return { data: result.product };
+}
+
+function parseUserErrors(userErrors) {
+  const errors = {};
+  for (const err of userErrors) {
+    const field = err.field?.[err.field.length - 1] || "base";
+    errors[field] = err.message;
+  }
+  return errors;
+}
+```
+
+### Validation Layer
+
+```
+Responsibility: Input validation, schema enforcement
+Contains:       Pure validation functions that return errors or null
+MUST:           Be pure functions with zero side effects
+NEVER:          Access databases, APIs, or external services
+```
+
+```js
+// app/validators/product.server.js
+export function validateProductInput({ title, description, price }) {
+  const errors = {};
+
+  if (!title?.trim()) {
+    errors.title = "Title is required";
+  } else if (title.length > 255) {
+    errors.title = "Title must be under 255 characters";
+  }
+
+  if (description && description.length > 5000) {
+    errors.description = "Description must be under 5000 characters";
+  }
+
+  if (price !== undefined) {
+    const num = Number(price);
+    if (isNaN(num) || num < 0) errors.price = "Price must be a positive number";
+    if (num > 999999.99) errors.price = "Price exceeds maximum";
+  }
+
+  return Object.keys(errors).length > 0 ? errors : null;
+}
+```
+
+### Data Layer — Prisma + PostgreSQL
+
+```
+Responsibility: App-specific data persistence
+Contains:       Prisma schema, client singleton, DB operation modules
+MUST:           EVERY query filtered by shop column
+NEVER:          Be called directly from routes — ALWAYS through services
+```
+
+```js
+// app/db/prisma.server.js
+import { PrismaClient } from "@prisma/client";
+
+let prisma;
+
+if (process.env.NODE_ENV === "production") {
+  prisma = new PrismaClient();
+} else {
+  if (!global.__prisma) {
+    global.__prisma = new PrismaClient();
+  }
+  prisma = global.__prisma;
+}
+
+export default prisma;
+```
+
+```js
+// app/db/settings.server.js
+import db from "./prisma.server";
+
+export async function getSettings(shop) {
+  return db.appSettings.findUnique({ where: { shop } });
+}
+
+export async function upsertSettings(shop, data) {
+  return db.appSettings.upsert({
+    where: { shop },
+    create: { shop, ...data },
+    update: data,
+  });
+}
+```
+
+---
+
+## 5. Data Flow — Step by Step
+
+### Read Flow (Loader)
+
+```
+Step 1: Merchant navigates to /app/products in Shopify Admin
+        │
+Step 2: App Bridge attaches session token (JWT) to request header
+        │
+Step 3: React Router matches route → app.products.jsx → calls loader()
+        │
+Step 4: loader() calls authenticate.admin(request)
+        ├── Validates JWT signature
+        ├── Performs token exchange if expired
+        ├── Returns { admin, session }
+        │
+Step 5: loader() calls getProducts(admin, { shop: session.shop, ... })
+        │
+Step 6: Service calls executeGraphQL(admin, queryProducts, variables)
+        ├── admin.graphql() sends query to Shopify Admin API
+        ├── Response parsed, errors checked
+        ├── Data transformed for UI consumption
+        │
+Step 7: Service optionally reads/writes local DB via Prisma
+        │
+Step 8: loader() returns plain object { items, pageInfo, search }
+        │
+Step 9: React Router serializes and sends response
+        │
+Step 10: Component receives via { loaderData } props
+         │
+Step 11: Polaris web components render the data
+```
+
+### Write Flow (Action)
+
+```
+Step 1: Merchant fills form and clicks "Save"
+        │
+Step 2: useSubmit() sends POST with FormData to current route
+        │
+Step 3: React Router calls action({ request, params })
+        │
+Step 4: action() calls authenticate.admin(request) → { admin, session }
+        │
+Step 5: action() parses FormData, extracts intent + fields
+        │
+Step 6: action() calls updateProduct(admin, { shop, id, title, ... })
+        │
+Step 7: Service validates input via validateProductInput()
+        ├── If validation fails → returns { errors } immediately
+        │
+Step 8: Service calls executeGraphQL(admin, mutateProductUpdate, variables)
+        ├── Shopify processes mutation
+        ├── Returns product data + userErrors
+        │
+Step 9: Service checks userErrors
+        ├── If userErrors → parses and returns { errors }
+        │
+Step 10: Service updates local DB cache via Prisma
+         │
+Step 11: Service returns { data: product }
+         │
+Step 12: action() returns result to React Router
+         │
+Step 13: Component receives via { actionData } props
+         │
+Step 14: Error props applied: error={actionData?.errors?.title}
+```
+
+---
+
+## 6. Multi-Tenant Architecture
+
+### Isolation Model
+
+Every Shopify app is inherently multi-tenant. Each installed shop is a tenant. Data MUST be isolated at every layer.
+
+```
+┌──────────────────────────────────────────┐
+│ Request from Shop A                       │
+│ authenticate.admin(request)               │
+│ → session.shop = "shop-a.myshopify.com"   │
+│                                           │
+│ Service: getProducts(admin, { shop: "shop-a..." })
+│ DB:      WHERE shop = "shop-a..."         │
+│ Cache:   Key: "products:shop-a..."        │
+│ Queue:   Job: { shop: "shop-a..." }       │
+│                                           │
+│ Shop B data is NEVER accessible           │
+└──────────────────────────────────────────┘
+```
+
+### Isolation Rules
+
+| Layer | Isolation Mechanism |
+|---|---|
+| Authentication | `authenticate.admin(request)` binds session to one shop |
+| GraphQL | `admin.graphql` is scoped to `session.shop` automatically by Shopify |
+| Database | EVERY query MUST include `WHERE shop = session.shop` |
+| Cache | Cache keys MUST be prefixed with shop: `settings:{shop}` |
+| Queue | Job payload MUST include `shop` field |
+| Logging | Log entries MUST include `shop` for filtering |
+
+### Database Schema Rule
+
+```
+EVERY app-specific table MUST have:
+  - shop        String             ← Tenant identifier
+  - @@index([shop])                ← Performance index
+  - @@unique([shopifyId, shop])    ← Compound uniqueness per shop
+```
+
+### Anti-Pattern: Cross-Tenant Query
+
+```js
+// ❌ CRITICAL SECURITY FAILURE — no shop filter
+const products = await db.product.findMany({
+  where: { status: "ACTIVE" },
+});
+
+// ✅ CORRECT — always scope to shop
+const products = await db.product.findMany({
+  where: { shop: session.shop, status: "ACTIVE" },
+});
+```
+
+---
+
+## 7. State Management Strategy
+
+### Server-Driven State — The Only Strategy
+
+```
+ALL data state is server-driven. The server is the source of truth.
+Components receive data via { loaderData, actionData } props.
+There is NO client-side data fetching layer.
+```
+
+| State Type | Source | Access |
+|---|---|---|
+| **Resource data** (products, orders) | `loader` → Shopify GraphQL | `{ loaderData }` prop |
+| **Mutation results** (save, delete) | `action` → service response | `{ actionData }` prop |
+| **Navigation state** (loading, submitting) | React Router | `useNavigation()` |
+| **URL parameters** (search, filters) | Browser URL | `useSearchParams()` |
+| **Local UI state** (modals, toggles, form values) | Component | `useState()` |
+
+### State Rules
+
+| Rule | Rationale |
+|---|---|
+| Server data comes from `{ loaderData }` props | NOT `useLoaderData()` — React Router v7 passes as props |
+| Mutation results come from `{ actionData }` props | NOT `useActionData()` |
+| NEVER use `useEffect()` to fetch data | Data fetching is the loader's job |
+| NEVER use client-side state management libraries | No Redux, no Zustand, no React Query |
+| NEVER call `fetch()` from components to backend | React Router handles all data transport |
+| URL search params are the ONLY client-controlled state that affects data | Filters, search, pagination |
+| `useState()` is ONLY for local UI state | Modal open/close, form field values, confirmation dialogs |
+
+### Example: URL-Driven State
+
+```js
+import { useSearchParams, useNavigation } from "react-router";
+
+export default function ProductIndex({ loaderData }) {
+  const { items, pageInfo, search } = loaderData;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigation = useNavigation();
+  const isLoading = navigation.state === "loading";
+
+  function handleSearch(value) {
+    setSearchParams((prev) => {
+      if (value) {
+        prev.set("q", value);
+      } else {
+        prev.delete("q");
+      }
+      prev.delete("cursor"); // Reset pagination
+      return prev;
+    });
+  }
+
+  function handleNextPage() {
+    setSearchParams((prev) => {
+      prev.set("cursor", pageInfo.endCursor);
+      return prev;
+    });
+  }
+
+  return (
+    <s-page heading="Products">
+      <s-section padding="none">
+        <s-text-field
+          label="Search"
+          labelAccessibilityVisibility="exclusive"
+          icon="search"
+          value={search}
+          onInput={(e) => handleSearch(e.target.value)}
+        />
+        {/* Table rendering */}
+      </s-section>
+    </s-page>
+  );
+}
+```
+
+---
+
+## 8. Caching Strategy (Redis)
+
+### What to Cache
+
+| Data Type | Cache? | TTL | Key Pattern | Rationale |
+|---|---|---|---|---|
+| App settings per shop | ✅ | 10 min | `settings:{shop}` | Changes infrequently, read on every page |
+| Shop metadata (plan, name) | ✅ | 15 min | `shop:{shop}` | Rarely changes |
+| Feature flags per shop | ✅ | 5 min | `flags:{shop}` | Read frequently, updated occasionally |
+| Product lists from Shopify | ❌ | — | — | Must be fresh on every load |
+| Loader data per request | ❌ | — | — | Stale data creates merchant confusion |
+| Session tokens | ❌ | — | — | Managed by Shopify session storage |
+
+### Cache Implementation
+
+```js
+// app/services/cache.server.js
+import Redis from "ioredis";
+
+const redis = new Redis(process.env.REDIS_URL);
+
+export async function cacheGet(key) {
+  const cached = await redis.get(key);
+  return cached ? JSON.parse(cached) : null;
+}
+
+export async function cacheSet(key, value, ttlSeconds = 300) {
+  await redis.set(key, JSON.stringify(value), "EX", ttlSeconds);
+}
+
+export async function cacheInvalidate(pattern) {
+  const keys = await redis.keys(pattern);
+  if (keys.length > 0) await redis.del(...keys);
+}
+
+export async function cacheGetOrFetch(key, fetchFn, ttlSeconds = 300) {
+  const cached = await cacheGet(key);
+  if (cached) return cached;
+
+  const fresh = await fetchFn();
+  await cacheSet(key, fresh, ttlSeconds);
+  return fresh;
+}
+```
+
+### Cache Key Structure
+
+```
+Format: {entity}:{shop}:{optional-qualifier}
+
+Examples:
+  settings:my-store.myshopify.com
+  shop:my-store.myshopify.com
+  flags:my-store.myshopify.com
+  report:my-store.myshopify.com:2025-03
+```
+
+### Cache Invalidation Rules
+
+| Trigger | Action |
+|---|---|
+| Settings mutation | `cacheInvalidate("settings:{shop}")` |
+| APP_UNINSTALLED webhook | `cacheInvalidate("*:{shop}")` — purge ALL shop data |
+| Feature flag update | `cacheInvalidate("flags:{shop}")` |
+| Deployment | NEVER flush entire cache — invalidate by pattern |
+
+---
+
+## 9. Queue System (BullMQ)
+
+### When to Use Queues
+
+| Scenario | Why Queue | Alternative |
+|---|---|---|
+| Webhook processing (heavy) | Webhooks timeout at 5 seconds | Lose data |
+| Full catalog sync (> 250 items) | Takes minutes — blocks request | Timeout |
+| Report generation | CPU-intensive computation | Slow page load |
+| Email / notification dispatch | External API latency | Slow action response |
+| Bulk operations (archive 500 products) | Shopify rate limits | Throttled failure |
+| **Simple DB write** | **DON'T queue** — do inline | Unnecessary complexity |
+| **Single GraphQL mutation** | **DON'T queue** — do inline | Unnecessary complexity |
+
+### Queue Setup
+
+```js
+// app/jobs/queue.server.js
+import { Queue, Worker } from "bullmq";
+import Redis from "ioredis";
+
+const connection = new Redis(process.env.REDIS_URL, {
+  maxRetriesPerRequest: null,
+});
+
+// Queue definitions
+export const productSyncQueue = new Queue("product-sync", { connection });
+export const webhookQueue = new Queue("webhook-processing", { connection });
+export const reportQueue = new Queue("report-generation", { connection });
+
+// Worker definitions
+new Worker(
+  "product-sync",
+  async (job) => {
+    const { shop, shopifyProductId } = job.data;
+
+    // Use offline session for background API access
+    const { admin } = await authenticate.admin.offline(shop);
+
+    // Reuse service layer logic
+    await syncProduct(admin, { shop, shopifyProductId });
+  },
+  {
+    connection,
+    concurrency: 5,
+    limiter: { max: 10, duration: 1000 },
+  }
+);
+
+new Worker(
+  "webhook-processing",
+  async (job) => {
+    const { shop, topic, payload } = job.data;
+    await processWebhookPayload(shop, topic, payload);
+  },
+  {
+    connection,
+    concurrency: 10,
+  }
+);
+```
+
+### Job Design Rules
+
+| Rule | Rationale |
+|---|---|
+| Jobs MUST be idempotent | Retried jobs MUST produce same result |
+| Job payload MUST include `shop` | Multi-tenant isolation |
+| Jobs MUST use offline sessions | Online sessions expire when user closes browser |
+| Jobs MUST reuse service layer functions | Do NOT duplicate business logic |
+| Max retry: 3, with exponential backoff | Prevents infinite retry loops |
+| Job payload MUST be serializable JSON | No functions, no class instances |
+| Set dead-letter queue for failed jobs | Inspect and replay failures |
+
+---
+
+## 10. Scaling Strategy
+
+### Horizontal Scaling Model
+
+```
+┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+│ App Server 1 │     │ App Server 2 │     │ App Server N │
+│ (Stateless)  │     │ (Stateless)  │     │ (Stateless)  │
+└──────┬───────┘     └──────┬───────┘     └──────┬───────┘
+       │                    │                    │
+       └────────────────────┼────────────────────┘
+                            │
+              ┌─────────────┼─────────────┐
+              │             │             │
+        ┌─────▼─────┐ ┌────▼────┐ ┌──────▼──────┐
+        │ PostgreSQL │ │  Redis  │ │ Shopify API │
+        │ (Single +  │ │ (1-3    │ │ (External)  │
+        │  Replicas) │ │ nodes)  │ │             │
+        └────────────┘ └─────────┘ └─────────────┘
+```
+
+### Scaling Rules
+
+| Component | Scaling Strategy | Constraint |
+|---|---|---|
+| **App Servers** | Horizontal — add instances behind LB | MUST be stateless — zero local state |
+| **PostgreSQL** | Vertical first, then read replicas | Connection pool limit: 20 per instance |
+| **Redis** | Single instance for <10K shops, cluster for >10K | Memory limit based on cached data volume |
+| **BullMQ Workers** | Run on separate processes / containers | Concurrency tuned per job type |
+| **Shopify API** | NOT under your control — work within rate limits | 50 points/sec restore, 1000 max bucket |
+
+### Stateless Server Rules
+
+| Rule | Rationale |
+|---|---|
+| ZERO server-local state | Sessions in DB/Redis, not in memory |
+| NO file system writes for data | App servers may be replaced at any time |
+| NO process-level caches | Each server instance MUST behave identically |
+| NO sticky sessions | Load balancer uses round-robin |
+| Config via environment variables | Same code, different config per environment |
+| Prisma connection pool limited to 20 | Prevents pool exhaustion with many instances |
+
+---
+
+## 11. Error Handling Architecture
+
+### Error Classification Matrix
+
+| Error Type | Source | Handling | User Impact |
+|---|---|---|---|
+| **Validation Error** | `validators/*.server.js` | Return `{ errors }` to UI | Red field messages |
+| **User Error** | Shopify `userErrors` | Parse + return `{ errors }` | Red field messages |
+| **GraphQL Error** | Shopify `json.errors` | Log + throw → Error Boundary | Error page |
+| **Throttle Error** | Shopify rate limit | Retry with backoff (max 3) | Delayed response |
+| **Auth Error** | Invalid/expired session | Redirect to OAuth | Re-authentication |
+| **Database Error** | Prisma failure | Log + throw → Error Boundary | Error page |
+| **Network Error** | Connectivity | Retry once, then throw | Error page |
+
+### Error Handling Pattern
+
+```js
+// app/routes/app.product.$id.jsx
+export async function action({ request, params }) {
+  const { admin, session } = await authenticate.admin(request);
+  const formData = await request.formData();
+
+  try {
+    const result = await updateProduct(admin, {
+      shop: session.shop,
+      id: params.id,
+      title: formData.get("title"),
+    });
+
+    // Business errors → return to component
+    if (result.errors) {
+      return { errors: result.errors };
+    }
+
+    return { success: true };
+  } catch (error) {
+    // System errors → log and throw for Error Boundary
+    console.error(`[${session.shop}] Product update failed:`, {
+      productId: params.id,
+      error: error.message,
+      ...(error.errors && { graphqlErrors: error.errors }),
+    });
+
+    throw new Response("Internal error", { status: 500 });
+  }
+}
+```
+
+### Error Boundary — Required on Every Route
+
+```js
+import { useRouteError } from "react-router";
+import { boundary } from "@shopify/shopify-app-react-router";
+
+export function ErrorBoundary() {
+  return boundary.error(useRouteError());
+}
+
+export const headers = (headersArgs) => {
+  return boundary.headers(headersArgs);
+};
+```
+
+### Logging Rules
+
+| Rule | Rationale |
+|---|---|
+| ALWAYS include `session.shop` in log entries | Filter by tenant in log aggregation |
+| NEVER log `session.accessToken` | Access tokens are secrets |
+| Include Shopify request IDs for API errors | Required for Shopify support tickets |
+| Use structured JSON format | Machine-parseable for monitoring tools |
+| ERROR level for system failures only | Validation errors are expected flow — log at INFO |
+
+---
+
+## 12. Security Architecture
+
+### Security Layers
+
+```
+Layer 1: CDN / Edge (Cloudflare)
+  ├── DDoS protection
+  ├── WAF rules
+  └── Bot detection
+
+Layer 2: Transport
+  ├── TLS 1.3 enforced
+  └── HSTS headers
+
+Layer 3: Authentication
+  ├── App Bridge session token (JWT)
+  ├── Token exchange via authenticate.admin()
+  └── Offline tokens for background jobs
+
+Layer 4: Authorization
+  ├── Shop-scoped data access (multi-tenant)
+  └── API scope enforcement (read_products, write_products)
+
+Layer 5: Input Validation
+  ├── Server-side validation in validators/*.server.js
+  └── Prisma parameterized queries (SQL injection prevention)
+
+Layer 6: Webhook Verification
+  ├── HMAC signature validation
+  └── authenticate.webhook(request)
+```
+
+### Security Rules
+
+| Rule | Consequence of Violation |
+|---|---|
+| ALWAYS call `authenticate.admin(request)` | Unauthenticated access → data breach |
+| EVERY DB query filters by `session.shop` | Cross-shop data leakage |
+| NEVER expose `session.accessToken` to client | Token theft → full shop API access |
+| NEVER log secrets (API keys, tokens) | Credential exposure via log aggregation |
+| ALWAYS validate inputs server-side | Client-side validation is UX, not security |
+| Webhooks MUST use `authenticate.webhook()` | Unverified webhooks → injection attacks |
+| NEVER embed API keys in client-side code | DevTools exposes all client code |
+| NEVER use `dangerouslySetInnerHTML` | XSS vector |
+| HTTP response headers MUST include security headers | CSP, X-Frame-Options, X-Content-Type-Options |
+
+---
+
+## 13. Performance Considerations
+
+### GraphQL Query Optimization
+
+| Rule | Implementation |
+|---|---|
+| Request ONLY rendered fields | Remove unused fields from query — every field has query cost |
+| Keep query cost under 1000 points | Shopify rejects queries exceeding max cost |
+| Minimize nested connections | `products(first:25) { variants(first:10) }` = 25×10 = 250 nodes |
+| Use field aliases for clarity | `featuredImage: images(first:1)` |
+| Use `#graphql` prefix | Enables tooling, syntax highlighting, validation |
+
+### Pagination Rules
+
+| Rule | Implementation |
+|---|---|
+| Cursor-based ONLY | `first`/`after`, `last`/`before` — NEVER offset |
+| Page size: 25 for interactive | Balance between UX responsiveness and API cost |
+| Page size: 250 for background sync | Maximum allowed by Shopify per query |
+| ALWAYS request `pageInfo` | `hasNextPage`, `endCursor` for navigation |
+| Pagination state in URL params | Shareable, bookmarkable, back-button friendly |
+
+### Caching Impact
+
+| Cached | Not Cached | Impact |
+|---|---|---|
+| Shop settings (10 min TTL) | Product listings | Settings: 0 DB queries after first load |
+| Feature flags (5 min TTL) | Mutation responses | Flags: 0 DB queries per page |
+| Shop metadata (15 min TTL) | User-facing resource data | Metadata: 0 GraphQL queries |
+
+### Performance Budget
+
+| Metric | Target | Action If Exceeded |
+|---|---|---|
+| Loader response time | < 500ms | Profile GraphQL cost, add caching |
+| Action response time | < 1000ms | Move heavy work to queue |
+| GraphQL query cost | < 500 points | Reduce requested fields/connections |
+| Prisma query count per request | < 5 | Consolidate queries, add caching |
+| Client JS bundle | < 200KB | Code split, lazy load routes |
+
+---
+
+## 14. Deployment Architecture
+
+### Production Stack
+
+```
+┌────────────────────────────────────────────────────┐
+│ CDN (Cloudflare)                                    │
+│ ├── Static assets (JS, CSS, fonts, images)          │
+│ ├── DDoS protection                                 │
+│ ├── WAF (Web Application Firewall)                  │
+│ └── Edge caching for public assets                  │
+└────────────────────┬───────────────────────────────┘
+                     │
+┌────────────────────▼───────────────────────────────┐
+│ Load Balancer (ALB / Cloud Run / nginx)             │
+│ ├── Health check: GET /healthz → 200               │
+│ ├── SSL termination                                 │
+│ ├── Round-robin distribution                        │
+│ └── Auto-scaling trigger: CPU > 70%                 │
+└────────┬───────────┬───────────┬───────────────────┘
+         │           │           │
+    ┌────▼───┐  ┌────▼───┐  ┌───▼────┐
+    │ App 1  │  │ App 2  │  │ App N  │ (Min: 2, Auto-scale)
+    │ Node.js│  │ Node.js│  │ Node.js│
+    │ RR v7  │  │ RR v7  │  │ RR v7  │
+    └────┬───┘  └────┬───┘  └───┬────┘
+         │           │          │
+    ┌────▼───────────▼──────────▼────┐
+    │ Shared Infrastructure          │
+    │                                │
+    │ ┌──────────────┐ ┌──────────┐ │
+    │ │ PostgreSQL   │ │ Redis    │ │
+    │ │ Primary +    │ │ (Cache + │ │
+    │ │ Read Replica │ │  Queue)  │ │
+    │ └──────────────┘ └──────────┘ │
+    └────────────────────────────────┘
+```
+
+### Health Check Endpoint
+
+```js
+// app/routes/healthz.jsx
+export async function loader() {
+  // Verify critical dependencies
+  try {
+    await db.$queryRaw`SELECT 1`;
+    return { status: "healthy", timestamp: new Date().toISOString() };
+  } catch (error) {
+    throw new Response("Unhealthy", { status: 503 });
+  }
+}
+```
+
+### Deployment Rules
+
+| Rule | Rationale |
+|---|---|
+| Minimum 2 app server instances | Zero-downtime deployments |
+| Rolling deployments only | NEVER all-at-once — causes downtime |
+| Health check MUST verify DB connectivity | Detect connection pool exhaustion |
+| Environment variables for ALL config | Same build artifact across environments |
+| Database migrations BEFORE app deployment | Schema-first migration strategy |
+| Redis MUST persist across deployments | Cache and queue state survive restarts |
+
+### Environment Variables
+
+```
+# Shopify
+SHOPIFY_API_KEY=
+SHOPIFY_API_SECRET=
+SCOPES=read_products,write_products
+SHOPIFY_APP_URL=
+
+# Database
+DATABASE_URL=postgresql://user:pass@host:5432/dbname
+
+# Redis
+REDIS_URL=redis://host:6379
+
+# Infrastructure
+NODE_ENV=production
+PORT=3000
+```
+
+---
+
+## 15. Anti-Patterns
+
+```
+ARCHITECTURE ANTI-PATTERNS
+
+  ❌ Business logic in loader/action
+     → Loaders are THIN. All logic in services/*.server.js
+
+  ❌ No service layer — GraphQL calls directly in routes
+     → Untestable, unreusable, unmaintainable
+
+  ❌ Direct DB access from routes (bypassing services)
+     → Services are the ONLY entry point to data
+
+  ❌ Client-side data fetching via useEffect + fetch
+     → ALL data comes from loader. Zero client-side API calls
+
+  ❌ Global state management (Redux, Zustand, React Query)
+     → Server-driven state via { loaderData, actionData } props
+
+  ❌ Importing from "@remix-run/*"
+     → React Router v7 framework mode. ALL imports from "react-router"
+
+---
+
+MULTI-TENANT ANTI-PATTERNS
+
+  ❌ Database queries without shop filter
+     → EVERY query MUST filter by session.shop
+
+  ❌ Cache keys without shop prefix
+     → Key format: entity:{shop}:qualifier
+
+  ❌ Queue jobs without shop in payload
+     → Job data MUST include shop field
+
+  ❌ Shared state across shops in server memory
+     → Stateless servers. Zero process-level caches
+
+---
+
+SECURITY ANTI-PATTERNS
+
+  ❌ Missing authenticate.admin() in loader/action
+     → ALWAYS authenticate first
+
+  ❌ Access tokens logged or exposed to client
+     → Tokens NEVER leave the server
+
+  ❌ Webhooks without HMAC verification
+     → ALWAYS use authenticate.webhook()
+
+  ❌ Client-side validation as security mechanism
+     → Client validation is UX. Server validation is security
+
+  ❌ API keys in client-side JavaScript
+     → All secrets server-side ONLY
+
+---
+
+PERFORMANCE ANTI-PATTERNS
+
+  ❌ Requesting all GraphQL fields
+     → Request ONLY fields rendered in UI
+
+  ❌ Offset-based pagination
+     → Cursor-based ONLY (first/after)
+
+  ❌ Synchronous webhook processing
+     → Queue to BullMQ if processing takes > 2 seconds
+
+  ❌ Multiple PrismaClient instances
+     → Singleton pattern prevents connection pool exhaustion
+
+  ❌ No caching for static shop-level data
+     → Cache settings, metadata, feature flags in Redis
+
+---
+
+DATA FLOW ANTI-PATTERNS
+
+  ❌ useEffect() for data fetching
+     → Loader is the ONLY data source
+
+  ❌ useLoaderData() / useActionData() hooks
+     → RR v7 passes data as { loaderData, actionData } props
+
+  ❌ json() wrapper for loader/action returns
+     → RR v7 auto-serializes. Return plain objects
+
+  ❌ Direct fetch() from components for mutations
+     → useSubmit() with FormData → action → service
+
+  ❌ Upward imports (service importing from routes)
+     → Import direction is ALWAYS downward: routes → services → graphql/db
+```
+
+---
+
+## Enforcement Checklist
+
+```
+ARCHITECTURE
+  ☐ app/ follows the canonical folder structure
+  ☐ Every route delegates to a service — no inline business logic
+  ☐ Every service function receives admin as first argument
+  ☐ Import direction flows downward only (routes → services → graphql/db)
+  ☐ All server-only files use .server.js suffix
+
+MULTI-TENANT
+  ☐ Every DB query includes WHERE shop = session.shop
+  ☐ Every cache key includes shop: entity:{shop}
+  ☐ Every queue job includes shop in payload
+  ☐ No global/process-level state
+
+STATE MANAGEMENT
+  ☐ Component data via { loaderData, actionData } props
+  ☐ No useEffect() data fetching
+  ☐ No client-side state management libraries
+  ☐ URL params drive filters, search, pagination
+
+SECURITY
+  ☐ authenticate.admin(request) first in every loader/action
+  ☐ ErrorBoundary + headers exported on every route
+  ☐ Webhooks use authenticate.webhook()
+  ☐ No secrets in client-side code or logs
+
+SCALING
+  ☐ Servers are stateless — no local file writes, no process caches
+  ☐ Prisma client is a singleton with pool limit ≤ 20
+  ☐ Heavy work (> 2s) queued to BullMQ
+  ☐ Minimum 2 instances with rolling deployments
+```

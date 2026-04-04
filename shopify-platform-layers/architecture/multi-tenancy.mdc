@@ -1,0 +1,1135 @@
+---
+description: "Production-grade multi-tenancy architecture for Shopify app development"
+globs: ["app/**/*", "prisma/**/*"]
+alwaysApply: false
+---
+
+# Multi-Tenancy Architecture — Shopify App Standard
+
+---
+
+## 1. Multi-Tenancy Principles
+
+Every Shopify app is inherently multi-tenant. Each merchant (shop) is a tenant. The following rules are absolute.
+
+### Immutable Rules
+
+1. **Every request MUST include shop context** — derived from the authenticated session, NEVER from client input
+2. **All database queries MUST be scoped by shop** — no exceptions, no "admin" bypass
+3. **NEVER trust client-provided shop data** — shop domain in URL params, headers, or form fields is advisory ONLY
+4. **ALWAYS derive shop from the authenticated session** — the session token is the single source of truth
+5. **No cross-tenant data access EVER** — no query, API call, or cache read may return data belonging to another shop
+6. **Shop context MUST flow through every layer** — route → service → DB/API/cache/queue
+
+### Tenant Model
+
+```
+┌─────────────────────────────────────────────────┐
+│                  Shopify Platform                │
+│  ┌─────────┐  ┌─────────┐  ┌─────────┐         │
+│  │ Shop A  │  │ Shop B  │  │ Shop C  │  ...     │
+│  └────┬────┘  └────┬────┘  └────┬────┘         │
+│       │            │            │               │
+└───────┼────────────┼────────────┼───────────────┘
+        │            │            │
+   ┌────▼────────────▼────────────▼────┐
+   │         Your Shopify App          │
+   │  ┌──────────────────────────────┐ │
+   │  │   Shared Infrastructure      │ │
+   │  │   Single DB, Single Redis    │ │
+   │  │   Row-Level Tenant Isolation │ │
+   │  └──────────────────────────────┘ │
+   └───────────────────────────────────┘
+```
+
+---
+
+## 2. Tenant Identification
+
+### Identification Flow
+
+```
+Request
+  │
+  ▼
+authenticate.admin(request)
+  │
+  ├── Validates session token (Shopify JWT)
+  ├── Extracts shop domain from session
+  ├── Returns { admin, session }
+  │
+  ▼
+session.shop  ←  THE ONLY TRUSTED SOURCE
+  │
+  ▼
+Pass shop to service layer
+  │
+  ▼
+Service scopes ALL operations to shop
+```
+
+### Shop Identity Sources
+
+| Source | Trusted | Usage |
+|--------|---------|-------|
+| `session.shop` (from `authenticate.admin()`) | ✅ YES | Primary — ALL operations use this |
+| `X-Shopify-Shop-Domain` (webhook header) | ✅ YES | Webhooks only — after HMAC verification |
+| URL parameter (`?shop=`) | ❌ NO | NEVER use for data access |
+| Form field (`shop`) | ❌ NO | NEVER use for data access |
+| Cookie value | ❌ NO | NEVER use for data access |
+
+### Authentication Implementation
+
+```javascript
+// app/services/auth.server.js
+import { authenticate } from "~/shopify.server";
+
+/**
+ * Authenticates every incoming request and extracts the shop context.
+ * This is the ONLY way to obtain a trusted shop identity.
+ *
+ * @param {Request} request
+ * @returns {Promise<{ admin: object, session: { shop: string, accessToken: string } }>}
+ */
+export async function authenticateRequest(request) {
+  const { admin, session } = await authenticate.admin(request);
+
+  if (!session?.shop) {
+    throw new Response(null, {
+      status: 302,
+      headers: { Location: "/auth/login" },
+    });
+  }
+
+  return { admin, session };
+}
+```
+
+---
+
+## 3. Data Isolation Strategy
+
+### Approach: Shared Database, Row-Level Isolation
+
+All tenants share a single database. Isolation is enforced at the row level using a `shop` column on every table.
+
+| Strategy | Used | Reason |
+|----------|------|--------|
+| Separate databases per tenant | ❌ | Not scalable for thousands of Shopify merchants |
+| Separate schemas per tenant | ❌ | Complex migrations, connection pool exhaustion |
+| **Shared database, row-level isolation** | ✅ | Scalable, simple, enforceable at the application layer |
+
+### Isolation Guarantees
+
+1. Every table MUST have a `shop` column
+2. Every query MUST include `WHERE shop = ?`
+3. Every unique constraint MUST include `shop` as part of the composite key
+4. Every index MUST include `shop` for query performance
+5. No table may exist without tenant scoping — there are no "global" tables
+
+### Isolation Enforcement Layers
+
+```
+┌──────────────────────────────────────────────┐
+│  Layer 1: Route (authenticate → extract shop) │
+├──────────────────────────────────────────────┤
+│  Layer 2: Service (accept shop, pass down)    │
+├──────────────────────────────────────────────┤
+│  Layer 3: DB Access (filter by shop)          │
+├──────────────────────────────────────────────┤
+│  Layer 4: DB Schema (shop column + index)     │
+└──────────────────────────────────────────────┘
+```
+
+---
+
+## 4. Database Design
+
+### Prisma Schema
+
+```prisma
+// prisma/schema.prisma
+
+model Shop {
+  id            String    @id @default(cuid())
+  shopDomain    String    @unique              // "my-store.myshopify.com"
+  accessToken   String                         // Encrypted at rest
+  plan          String    @default("free")
+  installedAt   DateTime  @default(now())
+  uninstalledAt DateTime?
+  isActive      Boolean   @default(true)
+
+  // Relations
+  products      Product[]
+  orders        Order[]
+  settings      ShopSettings?
+  webhookLogs   WebhookLog[]
+  jobLogs       JobLog[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([shopDomain])
+  @@index([isActive])
+}
+
+model Product {
+  id         String   @id @default(cuid())
+  shopifyId  String                            // Shopify GID
+  shop       String                            // Multi-tenant key
+  title      String
+  status     String   @default("DRAFT")
+  syncedAt   DateTime @default(now())
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([shop, shopifyId])                  // Composite unique per tenant
+  @@index([shop])                              // Tenant-scoped queries
+  @@index([shop, status])                      // Filtered queries within tenant
+}
+
+model Order {
+  id            String   @id @default(cuid())
+  shopifyId     String
+  shop          String                         // Multi-tenant key
+  orderNumber   Int
+  totalPrice    Decimal
+  currency      String
+  financialStatus String
+  fulfillmentStatus String?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([shop, shopifyId])
+  @@index([shop])
+  @@index([shop, financialStatus])
+}
+
+model ShopSettings {
+  id             String  @id @default(cuid())
+  shop           String  @unique              // One settings record per shop
+  autoSync       Boolean @default(true)
+  webhooksActive Boolean @default(true)
+  notifyEmail    String?
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([shop])
+}
+
+model WebhookLog {
+  id         String   @id @default(cuid())
+  shop       String                            // Multi-tenant key
+  topic      String
+  webhookId  String                            // For idempotency
+  payload    Json?
+  status     String   @default("received")     // received | processed | failed
+  error      String?
+  processedAt DateTime?
+
+  createdAt  DateTime @default(now())
+
+  @@unique([shop, webhookId])                  // Prevent duplicate processing
+  @@index([shop])
+  @@index([shop, topic])
+}
+
+model JobLog {
+  id        String   @id @default(cuid())
+  shop      String                             // Multi-tenant key
+  jobName   String
+  jobId     String
+  status    String   @default("queued")        // queued | processing | completed | failed
+  attempts  Int      @default(0)
+  error     String?
+  startedAt DateTime?
+  completedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@unique([shop, jobId])
+  @@index([shop])
+  @@index([shop, status])
+}
+```
+
+### Schema Rules
+
+1. Every model (except `Shop` itself) MUST have a `shop` column of type `String`
+2. Every model MUST have `@@index([shop])` at minimum
+3. External IDs (Shopify GIDs) MUST use `@@unique([shop, shopifyId])` — unique PER tenant, not globally
+4. The `Shop` model is the root entity — all other models are scoped to it
+5. NEVER use auto-increment IDs — use `cuid()` to prevent enumeration attacks
+
+---
+
+## 5. Request Lifecycle
+
+### Step-by-Step Flow
+
+```
+1. Request enters route (loader or action)
+         │
+         ▼
+2. authenticate.admin(request)
+   ├── Validates Shopify session token
+   ├── Checks session in DB
+   └── Returns { admin, session }
+         │
+         ▼
+3. Extract shop from session
+   const shop = session.shop;
+         │
+         ▼
+4. Call service with shop context
+   const result = await ProductService.list(admin, shop);
+         │
+         ▼
+5. Service calls DB/API — ALL scoped to shop
+   ├── DB: ProductDB.findByShop(shop)
+   ├── API: admin.graphql(QUERY) ← already scoped by admin client
+   └── Cache: redis.get(`shop:${shop}:products`)
+         │
+         ▼
+6. Return structured response
+   return data({ success: true, products: result });
+```
+
+### Implementation
+
+```javascript
+// app/routes/products.jsx
+import { data } from "react-router";
+import { authenticateRequest } from "~/services/auth.server";
+import { ProductService } from "~/services/product.server";
+import { AppError } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+export async function loader({ request }) {
+  const requestId = crypto.randomUUID();
+
+  try {
+    // Step 1-2: Authenticate and extract shop
+    const { admin, session } = await authenticateRequest(request);
+    const shop = session.shop; // ONLY trusted source
+
+    // Step 3: Call service with shop context
+    const products = await ProductService.list(admin, shop);
+
+    // Step 4: Return scoped data
+    return data({ success: true, products });
+  } catch (error) {
+    if (error instanceof AppError) {
+      logger.error({
+        type: error.type,
+        message: error.message,
+        route: "products.loader",
+        requestId,
+      });
+      return data(
+        { success: false, error: error.toClientResponse() },
+        { status: error.statusCode }
+      );
+    }
+
+    logger.error({
+      type: "SYSTEM_ERROR",
+      message: error instanceof Error ? error.message : "Unknown error",
+      route: "products.loader",
+      requestId,
+    });
+
+    return data(
+      { success: false, error: { type: "SYSTEM_ERROR", message: "An unexpected error occurred." } },
+      { status: 500 }
+    );
+  }
+}
+```
+
+---
+
+## 6. Service Layer Enforcement
+
+### The Rule
+
+Every service function MUST accept `shop` as an explicit parameter. No service function may operate without tenant context.
+
+### Service Pattern
+
+```javascript
+// app/services/product.server.js
+import { ProductDB } from "~/db/product.db";
+import { GET_PRODUCTS } from "~/graphql/queries/products";
+import { PRODUCT_CREATE_MUTATION } from "~/graphql/mutations/products";
+import { handleShopifyGraphQLResponse } from "~/utils/shopify-errors.server";
+import { businessError, externalApiError } from "~/utils/errors";
+
+export class ProductService {
+  /**
+   * List products for a specific shop.
+   * @param {object} admin - Shopify Admin API context (already scoped to shop)
+   * @param {string} shop - Shop domain (tenant key)
+   */
+  static async list(admin, shop) {
+    // DB query is automatically scoped to shop
+    return ProductDB.findByShop(shop);
+  }
+
+  /**
+   * Create a product for a specific shop.
+   * @param {object} admin - Shopify Admin API context
+   * @param {string} shop - Shop domain (tenant key)
+   * @param {object} input - Validated input data
+   */
+  static async create(admin, shop, input) {
+    // Business rule scoped to this shop's plan
+    const count = await ProductDB.countByShop(shop);
+    const plan = await ProductDB.getShopPlan(shop);
+
+    if (count >= plan.productLimit) {
+      throw businessError(
+        `Product limit reached for ${plan.name} plan.`,
+        "PLAN_LIMIT_EXCEEDED"
+      );
+    }
+
+    // Shopify API call — admin client is already scoped to this shop
+    let response;
+    try {
+      response = await admin.graphql(PRODUCT_CREATE_MUTATION, {
+        variables: { input: { title: input.title } },
+      });
+    } catch (error) {
+      throw externalApiError(
+        "Failed to create product via Shopify API.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true
+      );
+    }
+
+    const body = await response.json();
+    const product = handleShopifyGraphQLResponse(body, "productCreate", { shop });
+
+    // Persist locally — shop is included in the record
+    await ProductDB.create({
+      shopifyId: product.id,
+      title: product.title,
+      shop, // ALWAYS stored
+    });
+
+    return product;
+  }
+}
+```
+
+### DB Access Layer — Shop Enforcement
+
+```javascript
+// app/db/product.db.js
+import { db } from "./prisma.server";
+
+export class ProductDB {
+  /**
+   * EVERY query method MUST accept shop and filter by it.
+   */
+  static async findByShop(shop) {
+    return db.product.findMany({
+      where: { shop }, // ALWAYS scoped
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  static async findById(shop, id) {
+    return db.product.findFirst({
+      where: { id, shop }, // NEVER query by id alone
+    });
+  }
+
+  static async countByShop(shop) {
+    return db.product.count({
+      where: { shop },
+    });
+  }
+
+  static async create(data) {
+    // data.shop MUST be present — enforced by schema NOT NULL constraint
+    return db.product.create({ data });
+  }
+
+  static async update(shop, id, data) {
+    return db.product.updateMany({
+      where: { id, shop }, // Scoped update — prevents cross-tenant mutation
+      data,
+    });
+  }
+
+  static async delete(shop, id) {
+    return db.product.deleteMany({
+      where: { id, shop }, // Scoped delete
+    });
+  }
+
+  static async getShopPlan(shop) {
+    return db.shop.findUnique({
+      where: { shopDomain: shop },
+      select: { plan: true },
+    });
+  }
+}
+```
+
+### Enforcement Rules
+
+1. NEVER write a DB method that does not accept `shop`
+2. NEVER use `findUnique` with just `id` — use `findFirst` with `{ id, shop }`
+3. ALWAYS use `updateMany` / `deleteMany` with `{ id, shop }` — prevents cross-tenant writes
+4. The `create` method MUST require `shop` in the data object — enforced by Prisma schema `NOT NULL`
+
+---
+
+## 7. GraphQL Multi-Tenancy
+
+### Shopify Admin API Scoping
+
+The Shopify Admin API is inherently tenant-scoped. The `admin` client returned by `authenticate.admin()` uses the shop's access token, so all GraphQL operations automatically target only that shop's data.
+
+### How Scoping Works
+
+```
+authenticate.admin(request)
+       │
+       ▼
+Returns { admin } configured with:
+  - Shop's access token
+  - Shop's API URL: https://{shop}/admin/api/2025-01/graphql.json
+       │
+       ▼
+admin.graphql(QUERY) → executes against THIS shop only
+```
+
+### Rules
+
+1. The `admin` client MUST be obtained from `authenticate.admin()` — NEVER construct it manually
+2. NEVER store or reuse `admin` clients across requests — they are request-scoped
+3. NEVER pass access tokens between shops
+4. NEVER build API URLs manually — let the Shopify library handle it
+5. When persisting Shopify data locally, ALWAYS store the `shop` alongside the Shopify ID
+
+### GraphQL with Local Persistence
+
+```javascript
+// Service pattern: API call + local DB storage with shop context
+static async syncProduct(admin, shop, shopifyProductId) {
+  const response = await admin.graphql(GET_PRODUCT_BY_ID, {
+    variables: { id: shopifyProductId },
+  });
+
+  const body = await response.json();
+  const product = body.data.product;
+
+  // Persist with shop — ALWAYS
+  await ProductDB.upsert(shop, {
+    shopifyId: product.id,
+    title: product.title,
+    status: product.status,
+    shop, // Tenant key stored alongside
+  });
+}
+```
+
+---
+
+## 8. Security Rules
+
+### Absolute Security Requirements
+
+| Rule | Enforcement |
+|------|-------------|
+| Shop identity MUST come from authenticated session | `authenticate.admin(request)` |
+| Client-provided shop values MUST be ignored | NEVER read shop from URL, form, or headers for data access |
+| Cross-tenant queries MUST be impossible | DB layer enforces `WHERE shop = ?` on every query |
+| Access tokens MUST NOT be exposed | Tokens stored encrypted, NEVER logged, NEVER in client responses |
+| Session tokens MUST be validated server-side | Shopify session verification on every request |
+| Data exports MUST be shop-scoped | Reports, CSV exports, API responses — all filtered by shop |
+| Webhook handlers MUST verify HMAC | Before processing ANY payload |
+| Background jobs MUST include shop in payload | Workers scope operations using job payload's shop |
+
+### Session Validation
+
+```javascript
+// Every route MUST start with authentication — no exceptions
+export async function loader({ request }) {
+  // This validates the session token, checks expiry, verifies shop
+  const { admin, session } = await authenticateRequest(request);
+
+  // session.shop is the ONLY trusted tenant identifier
+  const shop = session.shop;
+
+  // All downstream calls use this shop
+  const data = await SomeService.getData(admin, shop);
+  // ...
+}
+```
+
+### Data Leak Prevention Checklist
+
+- [ ] Every DB query includes `WHERE shop = ?`
+- [ ] Every cache key includes shop prefix
+- [ ] Every job payload includes shop
+- [ ] Every log entry includes shop
+- [ ] Every API response is scoped to the requesting shop
+- [ ] No endpoint returns data for multiple shops
+- [ ] No admin/debug endpoint bypasses shop scoping
+- [ ] No error message leaks data from other shops
+
+---
+
+## 9. Background Jobs (BullMQ)
+
+### Job Payload Rule
+
+Every job payload MUST include `shop`. Workers MUST use the payload's `shop` to scope all operations.
+
+### Producer — Enqueuing with Shop Context
+
+```javascript
+// app/jobs/producers/sync-products.js
+import { productSyncQueue } from "../queues.server";
+
+/**
+ * @param {string} shop - REQUIRED tenant identifier
+ * @param {object} options - Job-specific options
+ */
+export async function enqueueSyncAllProducts(shop, options = {}) {
+  await productSyncQueue.add(
+    "sync-all",
+    {
+      shop,                                    // MANDATORY in every job payload
+      cursor: options.cursor || null,
+      batchSize: options.batchSize || 50,
+    },
+    {
+      jobId: `sync-all-${shop}`,              // Deduplicate per shop
+      priority: options.priority || 10,
+    }
+  );
+}
+
+export async function enqueueSyncSingleProduct(shop, productId) {
+  await productSyncQueue.add(
+    "sync-single",
+    {
+      shop,                                    // MANDATORY
+      productId,
+    },
+    {
+      jobId: `sync-${shop}-${productId}`,     // Deduplicate per shop+product
+    }
+  );
+}
+```
+
+### Worker — Processing with Shop Context
+
+```javascript
+// app/jobs/workers/sync-products.worker.js
+import { Worker } from "bullmq";
+import { redisConnection } from "~/config/redis";
+import { ProductService } from "~/services/product.server";
+import { ShopDB } from "~/db/shop.db";
+import { logger } from "~/utils/logger.server";
+
+const worker = new Worker(
+  "product-sync",
+  async (job) => {
+    const { shop, productId, cursor, batchSize } = job.data;
+
+    // Validate shop exists and is active
+    const shopRecord = await ShopDB.findByDomain(shop);
+    if (!shopRecord || !shopRecord.isActive) {
+      logger.warn({
+        message: "Job skipped — shop not found or inactive",
+        shop,
+        jobId: job.id,
+      });
+      return; // Do not process jobs for uninstalled shops
+    }
+
+    logger.info({
+      message: "Processing product sync job",
+      shop,       // ALWAYS log the tenant
+      jobName: job.name,
+      attempt: job.attemptsMade + 1,
+    });
+
+    if (productId) {
+      await ProductService.syncFromShopify(shop, productId);
+    } else {
+      await ProductService.syncAllFromShopify(shop, { cursor, batchSize });
+    }
+  },
+  {
+    connection: redisConnection,
+    concurrency: 5,
+  }
+);
+
+worker.on("failed", (job, error) => {
+  logger.error({
+    type: "JOB_FAILURE",
+    message: `Product sync failed: ${error.message}`,
+    shop: job?.data.shop,    // ALWAYS include shop in failure logs
+    jobId: job?.id,
+    attempt: job?.attemptsMade,
+  });
+});
+
+export default worker;
+```
+
+### Rules
+
+1. Job payload MUST include `shop` — reject any job creation without it
+2. Workers MUST validate the shop is still active before processing
+3. Job IDs MUST include shop to prevent cross-tenant deduplication collisions
+4. Worker logs MUST include `shop` in every log entry
+5. Workers MUST NOT share state between jobs from different shops
+
+---
+
+## 10. Caching Strategy (Redis)
+
+### Key Structure
+
+Every cache key MUST include the shop domain as a namespace prefix.
+
+```
+Pattern: shop:{shopDomain}:{resource}:{identifier}
+```
+
+### Key Examples
+
+| Purpose | Key Pattern | Example |
+|---------|------------|---------|
+| Product list cache | `shop:{shop}:products` | `shop:my-store.myshopify.com:products` |
+| Single product | `shop:{shop}:product:{id}` | `shop:my-store.myshopify.com:product:abc123` |
+| Shop settings | `shop:{shop}:settings` | `shop:my-store.myshopify.com:settings` |
+| Rate limit state | `shop:{shop}:ratelimit` | `shop:my-store.myshopify.com:ratelimit` |
+| Sync cursor | `shop:{shop}:sync:cursor` | `shop:my-store.myshopify.com:sync:cursor` |
+
+### Cache Implementation
+
+```javascript
+// app/utils/cache.server.js
+import Redis from "ioredis";
+import { redisConnection } from "~/config/redis";
+
+const redis = new Redis(redisConnection);
+
+const DEFAULT_TTL = 300; // 5 minutes
+
+/**
+ * Cache helper — ALL keys are automatically prefixed with shop.
+ */
+export class TenantCache {
+  /**
+   * @param {string} shop - REQUIRED tenant key
+   * @param {string} key - Resource key
+   * @returns {Promise<object|null>}
+   */
+  static async get(shop, key) {
+    const raw = await redis.get(`shop:${shop}:${key}`);
+    return raw ? JSON.parse(raw) : null;
+  }
+
+  /**
+   * @param {string} shop - REQUIRED tenant key
+   * @param {string} key - Resource key
+   * @param {object} value - Data to cache
+   * @param {number} ttl - TTL in seconds
+   */
+  static async set(shop, key, value, ttl = DEFAULT_TTL) {
+    await redis.set(
+      `shop:${shop}:${key}`,
+      JSON.stringify(value),
+      "EX",
+      ttl
+    );
+  }
+
+  /**
+   * @param {string} shop - REQUIRED tenant key
+   * @param {string} key - Resource key
+   */
+  static async invalidate(shop, key) {
+    await redis.del(`shop:${shop}:${key}`);
+  }
+
+  /**
+   * Invalidate ALL cache entries for a shop (e.g., on uninstall).
+   * @param {string} shop - REQUIRED tenant key
+   */
+  static async invalidateAll(shop) {
+    const keys = await redis.keys(`shop:${shop}:*`);
+    if (keys.length > 0) {
+      await redis.del(...keys);
+    }
+  }
+}
+```
+
+### Usage in Services
+
+```javascript
+// Inside a service method
+static async list(admin, shop) {
+  // Check cache first
+  const cached = await TenantCache.get(shop, "products");
+  if (cached) return cached;
+
+  // Cache miss — fetch from DB
+  const products = await ProductDB.findByShop(shop);
+
+  // Cache the result — scoped to this shop
+  await TenantCache.set(shop, "products", products, 300);
+
+  return products;
+}
+```
+
+### Rules
+
+1. NEVER create a cache key without the shop prefix
+2. NEVER use a global key like `products:all` — this leaks across tenants
+3. Cache invalidation MUST be shop-scoped — invalidating Shop A's cache MUST NOT affect Shop B
+4. On app uninstall, ALL cache keys for that shop MUST be purged via `invalidateAll(shop)`
+
+---
+
+## 11. Scaling Strategy
+
+### Architecture
+
+```
+┌──────────────────────────────────────────────────────┐
+│                   Load Balancer                       │
+└───────────────────────┬──────────────────────────────┘
+                        │
+         ┌──────────────┼──────────────┐
+         │              │              │
+    ┌────▼────┐    ┌───▼────┐    ┌───▼────┐
+    │ App  1  │    │ App  2 │    │ App  3 │   ← Stateless HTTP
+    │ (routes │    │ (routes│    │ (routes│
+    │ services│    │ services│   │ services│
+    │ loaders)│    │ loaders)│   │ loaders)│
+    └────┬────┘    └───┬────┘    └───┬────┘
+         │             │             │
+         └─────────────┼─────────────┘
+                       │
+          ┌────────────┼────────────┐
+          │            │            │
+     ┌────▼────┐  ┌───▼────┐  ┌───▼────┐
+     │ Redis   │  │ Redis  │  │ Redis  │   ← Cluster (cache + queues)
+     │ Primary │  │Replica │  │Replica │
+     └────┬────┘  └────────┘  └────────┘
+          │
+     ┌────▼────────────────────────┐
+     │     BullMQ Job Queues       │
+     └────┬───────────┬────────────┘
+          │           │
+     ┌────▼────┐ ┌───▼────┐
+     │Worker 1 │ │Worker 2│   ← Separate processes
+     └────┬────┘ └───┬────┘
+          │          │
+     ┌────▼──────────▼────┐
+     │    PostgreSQL       │   ← Single source of truth
+     │  (Connection Pool)  │
+     └─────────────────────┘
+```
+
+### Scaling Rules
+
+| Component | Scaling Strategy |
+|-----------|-----------------|
+| App servers | Horizontal — add instances behind load balancer |
+| Workers | Horizontal — add worker processes per queue |
+| PostgreSQL | Vertical first, then read replicas |
+| Redis | Redis Cluster for HA, replicas for reads |
+| Sessions | Stored in DB — app servers are stateless |
+
+### Stateless Server Requirements
+
+1. App servers MUST NOT store state in memory or filesystem
+2. Session data MUST live in the database (Shopify session table)
+3. File uploads MUST go to external storage (S3/GCS) — NEVER local disk
+4. No in-memory caches that are specific to a server instance
+5. Any server instance MUST be able to handle any shop's request
+
+---
+
+## 12. Data Access Patterns
+
+### Read Patterns
+
+```javascript
+// ✅ CORRECT — scoped read
+static async findByShop(shop) {
+  return db.product.findMany({
+    where: { shop },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+// ✅ CORRECT — scoped read by ID
+static async findById(shop, id) {
+  return db.product.findFirst({
+    where: { id, shop },
+  });
+}
+
+// ✅ CORRECT — scoped count
+static async countByShop(shop) {
+  return db.product.count({ where: { shop } });
+}
+
+// ✅ CORRECT — scoped paginated read
+static async findPaginated(shop, page, pageSize) {
+  return db.product.findMany({
+    where: { shop },
+    skip: (page - 1) * pageSize,
+    take: pageSize,
+    orderBy: { createdAt: "desc" },
+  });
+}
+```
+
+### Write Patterns
+
+```javascript
+// ✅ CORRECT — create with shop
+static async create(data) {
+  // data.shop is REQUIRED — enforced by Prisma NOT NULL
+  return db.product.create({ data });
+}
+
+// ✅ CORRECT — scoped update (uses updateMany for safety)
+static async update(shop, id, data) {
+  return db.product.updateMany({
+    where: { id, shop },
+    data,
+  });
+}
+
+// ✅ CORRECT — scoped delete (uses deleteMany for safety)
+static async delete(shop, id) {
+  return db.product.deleteMany({
+    where: { id, shop },
+  });
+}
+
+// ✅ CORRECT — upsert scoped to shop
+static async upsert(shop, data) {
+  return db.product.upsert({
+    where: {
+      shop_shopifyId: { shop, shopifyId: data.shopifyId },
+    },
+    create: { ...data, shop },
+    update: data,
+  });
+}
+```
+
+### Rules
+
+1. NEVER use `findUnique({ where: { id } })` without shop — use `findFirst({ where: { id, shop } })`
+2. ALWAYS use `updateMany` / `deleteMany` with `{ id, shop }` instead of `update` / `delete` with just `{ id }`
+3. `findMany` MUST always include `where: { shop }` — no unscoped list operations
+4. Aggregations (`count`, `aggregate`, `groupBy`) MUST include `where: { shop }`
+
+---
+
+## 13. Common Vulnerabilities
+
+### Vulnerability Matrix
+
+| Vulnerability | Impact | Mitigation |
+|---------------|--------|------------|
+| Missing `shop` filter in DB query | Data from other tenants exposed | DB layer enforces shop parameter on every method |
+| Trusting `?shop=` URL parameter | Attacker accesses another shop's data | Use `session.shop` from authenticated session ONLY |
+| Global cache keys without shop prefix | Cache poisoning across tenants | `TenantCache` class auto-prefixes all keys with shop |
+| Shared job data without shop | Worker processes wrong tenant's data | Job payload MUST include `shop`; worker validates it |
+| `findUnique` by ID without shop | Bypasses tenant boundary | Use `findFirst` with `{ id, shop }` |
+| Logging without shop context | Cannot attribute errors to tenants | Logger enforces `shop` in structured log fields |
+| Error responses leaking shop data | Stack traces reveal other shops' info | `AppError.toClientResponse()` sanitizes all output |
+| Admin client reuse across requests | Token from Shop A used for Shop B | `admin` from `authenticate.admin()` is request-scoped |
+
+### Real Attack Scenarios
+
+**Scenario 1: IDOR via URL Parameter**
+```
+// Attacker modifies URL: /products?shop=victim-store.myshopify.com
+// If the app reads shop from URL → attacker sees victim's products
+
+// MITIGATION: Ignore URL param, use session.shop
+const shop = session.shop; // NOT request.url.searchParams.get("shop")
+```
+
+**Scenario 2: Cache Poisoning**
+```
+// If cache key is "products:list" (no shop prefix)
+// Shop A's products are served to Shop B
+
+// MITIGATION: Always prefix
+const key = `shop:${shop}:products:list`;
+```
+
+**Scenario 3: Bulk Export Leak**
+```
+// If export query has no WHERE shop = ?
+// CSV contains ALL shops' data
+
+// MITIGATION: DB layer enforces shop on every query
+const products = await ProductDB.findByShop(shop); // Scoped
+```
+
+---
+
+## 14. Anti-Patterns
+
+These are FORBIDDEN. Any occurrence in code review MUST be blocked.
+
+### 14.1 Global Queries Without Shop
+
+```javascript
+// ❌ FORBIDDEN — returns data from ALL tenants
+const products = await db.product.findMany();
+const count = await db.product.count();
+const orders = await db.order.findMany({ where: { status: "PAID" } });
+
+// ✅ REQUIRED — scoped to tenant
+const products = await db.product.findMany({ where: { shop } });
+const count = await db.product.count({ where: { shop } });
+const orders = await db.order.findMany({ where: { shop, status: "PAID" } });
+```
+
+### 14.2 Storing Data Without Tenant Reference
+
+```javascript
+// ❌ FORBIDDEN — no shop in record
+await db.product.create({
+  data: { title: "Widget", price: 10 },
+});
+
+// ✅ REQUIRED — shop is mandatory
+await db.product.create({
+  data: { title: "Widget", price: 10, shop },
+});
+```
+
+### 14.3 Trusting Client Shop Input
+
+```javascript
+// ❌ FORBIDDEN — shop from URL is untrusted
+export async function loader({ request }) {
+  const url = new URL(request.url);
+  const shop = url.searchParams.get("shop");
+  const products = await ProductDB.findByShop(shop);
+}
+
+// ✅ REQUIRED — shop from authenticated session
+export async function loader({ request }) {
+  const { admin, session } = await authenticateRequest(request);
+  const products = await ProductService.list(admin, session.shop);
+}
+```
+
+### 14.4 Cache Keys Without Shop Prefix
+
+```javascript
+// ❌ FORBIDDEN — global cache key
+await redis.set("products:list", JSON.stringify(products));
+await redis.set("settings", JSON.stringify(settings));
+
+// ✅ REQUIRED — scoped cache key
+await redis.set(`shop:${shop}:products:list`, JSON.stringify(products));
+await redis.set(`shop:${shop}:settings`, JSON.stringify(settings));
+```
+
+### 14.5 Jobs Without Shop in Payload
+
+```javascript
+// ❌ FORBIDDEN — no tenant context
+await syncQueue.add("sync", { productId: "123" });
+
+// ✅ REQUIRED — shop in every job
+await syncQueue.add("sync", { shop, productId: "123" });
+```
+
+### 14.6 findUnique Without Shop Scope
+
+```javascript
+// ❌ FORBIDDEN — bypasses tenant boundary
+const product = await db.product.findUnique({ where: { id } });
+
+// ✅ REQUIRED — scoped lookup
+const product = await db.product.findFirst({ where: { id, shop } });
+```
+
+### 14.7 Mixing Tenant Data in Aggregations
+
+```javascript
+// ❌ FORBIDDEN — aggregates across all tenants
+const totalRevenue = await db.order.aggregate({
+  _sum: { totalPrice: true },
+});
+
+// ✅ REQUIRED — scoped aggregation
+const totalRevenue = await db.order.aggregate({
+  where: { shop },
+  _sum: { totalPrice: true },
+});
+```
+
+### 14.8 Service Functions Without Shop Parameter
+
+```javascript
+// ❌ FORBIDDEN — no tenant context
+export class ProductService {
+  static async listAll() {
+    return db.product.findMany();
+  }
+}
+
+// ✅ REQUIRED — explicit shop parameter
+export class ProductService {
+  static async list(admin, shop) {
+    return ProductDB.findByShop(shop);
+  }
+}
+```
+
+### 14.9 Reusing Admin Client Across Requests
+
+```javascript
+// ❌ FORBIDDEN — cached admin client may belong to a different shop
+let cachedAdmin = null;
+
+export async function loader({ request }) {
+  if (!cachedAdmin) {
+    const { admin } = await authenticateRequest(request);
+    cachedAdmin = admin;
+  }
+  // cachedAdmin may be Shop A's client, but request is from Shop B
+}
+
+// ✅ REQUIRED — fresh admin client per request
+export async function loader({ request }) {
+  const { admin, session } = await authenticateRequest(request);
+  // admin is scoped to this request's shop
+}
+```

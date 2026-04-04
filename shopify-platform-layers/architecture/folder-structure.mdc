@@ -1,0 +1,1369 @@
+---
+description: "Production-grade folder structure standard for Shopify app development"
+globs: ["app/**/*", "extensions/**/*", "prisma/**/*", "scripts/**/*", "workers/**/*"]
+alwaysApply: false
+---
+
+# Folder Structure Standard — Shopify App Architecture
+
+---
+
+## 1. Folder Structure Overview
+
+```
+project-root/
+├── app/
+│   ├── routes/                    # React Router v7 file-based routes
+│   │   ├── _index.jsx             # Dashboard / landing
+│   │   ├── auth.$.jsx             # OAuth catch-all
+│   │   ├── auth.callback.jsx      # OAuth callback
+│   │   ├── products.jsx           # Products list
+│   │   ├── products.$id.jsx       # Product detail
+│   │   ├── products.new.jsx       # Product creation
+│   │   ├── orders.jsx             # Orders list
+│   │   ├── orders.$id.jsx         # Order detail
+│   │   ├── settings.jsx           # Settings page
+│   │   ├── settings.billing.jsx   # Billing settings
+│   │   ├── settings.plan.jsx      # Plan management
+│   │   ├── webhooks.jsx           # Webhook receiver endpoint
+│   │   └── api.healthcheck.jsx    # Health check endpoint
+│   │
+│   ├── services/                  # Business logic layer
+│   │   ├── product.server.js      # Product operations
+│   │   ├── order.server.js        # Order operations
+│   │   ├── billing.server.js      # Billing / plan logic
+│   │   ├── sync.server.js         # Shopify data sync
+│   │   ├── shop.server.js         # Shop lifecycle management
+│   │   ├── webhook.server.js      # Webhook dispatcher + handlers
+│   │   └── auth.server.js         # Authentication logic
+│   │
+│   ├── validators/                # Schema validation (Zod)
+│   │   ├── product.schema.js      # Product input schemas
+│   │   ├── order.schema.js        # Order input schemas
+│   │   ├── settings.schema.js     # Settings input schemas
+│   │   └── common.schema.js       # Shared validation rules
+│   │
+│   ├── graphql/                   # Shopify GraphQL operations
+│   │   ├── queries/               # Read operations
+│   │   │   ├── products.js        # Product queries
+│   │   │   ├── orders.js          # Order queries
+│   │   │   ├── shop.js            # Shop queries
+│   │   │   └── inventory.js       # Inventory queries
+│   │   ├── mutations/             # Write operations
+│   │   │   ├── products.js        # Product mutations
+│   │   │   ├── orders.js          # Order mutations
+│   │   │   └── inventory.js       # Inventory mutations
+│   │   └── fragments/             # Reusable fragments
+│   │       ├── product.js         # Product fields
+│   │       ├── order.js           # Order fields
+│   │       └── money.js           # Money/currency fields
+│   │
+│   ├── db/                        # Database access layer
+│   │   ├── prisma.server.js       # Prisma client singleton
+│   │   ├── product.db.js          # Product DB operations
+│   │   ├── order.db.js            # Order DB operations
+│   │   ├── shop.db.js             # Shop DB operations
+│   │   ├── webhook-log.db.js      # Webhook log operations
+│   │   └── job-log.db.js          # Job log operations
+│   │
+│   ├── webhooks/                  # Webhook handler modules
+│   │   ├── dispatcher.server.js   # Routes topic → handler
+│   │   ├── handlers/              # Individual handlers
+│   │   │   ├── app-uninstalled.js # APP_UNINSTALLED handler
+│   │   │   ├── products-update.js # PRODUCTS_UPDATE handler
+│   │   │   ├── orders-create.js   # ORDERS_CREATE handler
+│   │   │   ├── shop-update.js     # SHOP_UPDATE handler
+│   │   │   └── customers-data-request.js  # GDPR handler
+│   │   └── middleware/            # Webhook middleware
+│   │       ├── verify-hmac.js     # HMAC verification
+│   │       └── idempotency.js     # Deduplication guard
+│   │
+│   ├── jobs/                      # Background jobs (BullMQ)
+│   │   ├── queues.server.js       # Queue definitions + config
+│   │   ├── producers/             # Job dispatchers
+│   │   │   ├── sync-products.js   # Enqueue product sync
+│   │   │   ├── send-notification.js # Enqueue notification
+│   │   │   └── generate-report.js # Enqueue report generation
+│   │   └── workers/               # Job processors
+│   │       ├── sync-products.worker.js
+│   │       ├── send-notification.worker.js
+│   │       └── generate-report.worker.js
+│   │
+│   ├── utils/                     # Shared utilities
+│   │   ├── errors.js              # AppError classes + factories
+│   │   ├── logger.server.js       # Structured JSON logger
+│   │   ├── shopify-errors.server.js  # GraphQL error handler
+│   │   ├── shopify-retry.server.js   # Retry with backoff
+│   │   ├── sentry.server.js       # Error tracking init
+│   │   ├── constants.js           # App-wide constants
+│   │   ├── date.js                # Date formatting utilities
+│   │   └── money.js               # Currency formatting
+│   │
+│   ├── components/                # Polaris web components (UI)
+│   │   ├── layout/                # Layout components
+│   │   │   ├── AppNavigation.jsx  # Navigation structure
+│   │   │   └── PageLayout.jsx     # Common page wrapper
+│   │   ├── products/              # Product-specific components
+│   │   │   ├── ProductCard.jsx
+│   │   │   ├── ProductForm.jsx
+│   │   │   └── ProductTable.jsx
+│   │   ├── orders/                # Order-specific components
+│   │   │   ├── OrderCard.jsx
+│   │   │   └── OrderTimeline.jsx
+│   │   ├── shared/                # Reusable across features
+│   │   │   ├── ConfirmModal.jsx
+│   │   │   ├── EmptyState.jsx
+│   │   │   ├── ErrorBanner.jsx
+│   │   │   └── LoadingState.jsx
+│   │   └── settings/              # Settings components
+│   │       ├── PlanSelector.jsx
+│   │       └── BillingCard.jsx
+│   │
+│   ├── hooks/                     # Reusable React hooks
+│   │   ├── useAppBridge.js        # App Bridge wrapper
+│   │   ├── useToast.js            # Toast notification hook
+│   │   ├── usePagination.js       # Pagination state
+│   │   └── useFormErrors.js       # Form error extraction
+│   │
+│   ├── entry.server.jsx           # Server entry point
+│   ├── entry.client.jsx           # Client entry point
+│   └── root.jsx                   # Root layout + error boundary
+│
+├── extensions/                    # Shopify extensions
+│   ├── theme-app-extension/       # Theme App Extension
+│   │   ├── blocks/                # Theme blocks
+│   │   │   └── app-embed.liquid
+│   │   ├── snippets/              # Reusable Liquid snippets
+│   │   │   └── product-widget.liquid
+│   │   └── assets/                # Static assets (JS/CSS)
+│   │       ├── app.js
+│   │       └── app.css
+│   ├── checkout-ui/               # Checkout UI Extension
+│   │   └── src/
+│   │       └── Checkout.jsx
+│   └── functions/                 # Shopify Functions
+│       └── discount-function/
+│           ├── src/
+│           │   └── run.js
+│           ├── input.graphql
+│           └── shopify.extension.toml
+│
+├── prisma/                        # Database schema
+│   ├── schema.prisma              # Prisma schema definition
+│   ├── migrations/                # Migration files
+│   └── seed.js                    # Database seeder
+│
+├── scripts/                       # Operational scripts
+│   ├── setup-db.js                # Database setup
+│   ├── run-workers.js             # Start all BullMQ workers
+│   └── migrate.js                 # Run migrations
+│
+├── config/                        # Application configuration
+│   ├── redis.js                   # Redis connection config
+│   ├── queues.js                  # Queue definitions
+│   └── shopify.js                 # Shopify app config
+│
+├── shopify.app.toml               # Shopify app manifest
+├── package.json
+├── vite.config.js
+└── .env
+```
+
+---
+
+## 2. Core Application Folders
+
+### routes/
+
+The routing layer. Loader/action functions ONLY. NEVER contains business logic.
+
+**Responsibilities:**
+- Authenticate requests
+- Call service layer
+- Return structured JSON responses
+- Handle redirects
+
+**Rules:**
+- Every route file MUST import from `services/`, NEVER from `db/` or `graphql/` directly
+- Loader/action MUST be wrapped in try/catch using `AppError`
+- Route files MUST NOT exceed 80 lines — if they do, logic belongs in the service layer
+- File names follow React Router v7 conventions: dot-delimited for nesting
+
+---
+
+### services/
+
+The business logic layer. ALL application logic lives here.
+
+**Responsibilities:**
+- Orchestrate business operations
+- Call `db/` layer for database access
+- Call `graphql/` layer for Shopify API operations
+- Throw typed `AppError` instances
+- Enforce business rules (plan limits, permissions, data integrity)
+
+**Rules:**
+- Service files MUST use the `.server.js` suffix — they NEVER run on the client
+- Services MUST NOT import from `routes/`, `components/`, or `hooks/`
+- Services MUST NOT return HTTP responses — they return data or throw errors
+- Every public function MUST accept `shop` as a parameter for multi-tenant isolation
+
+---
+
+### validators/
+
+Schema validation using Zod. Validates all external input before it reaches the service layer.
+
+**Responsibilities:**
+- Define input schemas for forms, API payloads, and query parameters
+- Export reusable schema objects
+- Provide type-safe parsed data
+
+**Rules:**
+- Every route action MUST validate input through a schema before calling a service
+- Schemas MUST be colocated by domain (product, order, settings)
+- NEVER perform validation inside the service layer — validation happens before the service call
+- Shared validation rules (email, URL, money) MUST live in `common.schema.js`
+
+---
+
+### graphql/
+
+All Shopify GraphQL Admin API operations. Organized into queries, mutations, and fragments.
+
+**Responsibilities:**
+- Define raw GraphQL strings
+- Export operation constants
+- Provide reusable fragments
+
+**Rules:**
+- NEVER embed GraphQL strings inside service files
+- Queries and mutations MUST be separated into respective folders
+- Fragments MUST be used for any field set reused across 2+ operations
+- Every file MUST export named constants, NOT default exports
+
+---
+
+### db/
+
+Database access layer. All Prisma operations are encapsulated here.
+
+**Responsibilities:**
+- Execute Prisma queries
+- Return plain data objects
+- Handle database-level errors (constraint violations, connection failures)
+
+**Rules:**
+- The Prisma client singleton MUST be in `prisma.server.js` — NEVER instantiate it elsewhere
+- DB files MUST NOT contain business logic — they are data access ONLY
+- Every DB function MUST accept `shop` as a filter parameter for tenant isolation
+- DB files MUST NOT import from `services/` — the dependency flows one way: `services/ → db/`
+
+---
+
+### webhooks/
+
+Modular webhook handling system with dispatcher pattern.
+
+**Responsibilities:**
+- Receive and verify incoming webhooks
+- Route webhook topics to appropriate handlers
+- Ensure idempotent processing
+- Log webhook lifecycle
+
+**Rules:**
+- Each webhook topic MUST have its own handler file in `handlers/`
+- The dispatcher MUST be the single entry point — handlers NEVER register themselves
+- HMAC verification MUST happen in middleware before any handler executes
+- Handlers MUST be idempotent — duplicate delivery MUST NOT cause side effects
+
+---
+
+### jobs/
+
+Background job processing with BullMQ. Separated into producers (enqueue) and workers (process).
+
+**Responsibilities:**
+- Define queue configurations
+- Enqueue jobs from services
+- Process jobs asynchronously in workers
+- Handle retries and failure logging
+
+**Rules:**
+- Producers and workers MUST be in separate files — NEVER combine them
+- Workers MUST run in a separate process via `scripts/run-workers.js`
+- Every job MUST have a defined retry strategy with exponential backoff
+- Job data MUST be JSON-serializable — NEVER pass class instances or functions
+
+---
+
+### utils/
+
+Shared, stateless utility functions. This is NOT a dumping ground.
+
+**Responsibilities:**
+- Error classes and factories
+- Structured logging
+- Shopify-specific utilities (retry, GraphQL error handling)
+- Date/money formatting
+
+**Rules:**
+- Utilities MUST be pure functions or stateless modules
+- If a utility grows to 100+ lines and is domain-specific, it belongs in `services/`
+- NEVER put business logic in utils — it belongs in the service layer
+- Files MUST be named by function, NOT by vague names like `helpers.js` or `misc.js`
+
+---
+
+### components/
+
+UI components built with Polaris web components. Organized by feature domain.
+
+**Responsibilities:**
+- Render UI using Polaris web components (`<s-page>`, `<s-banner>`, `<s-text-field>`, etc.)
+- Accept props and render — no data fetching
+- Handle UI state (modals, form state)
+
+**Rules:**
+- Components MUST NOT call services, database, or APIs directly
+- Components MUST use Polaris web components — NEVER Polaris React (`@shopify/polaris`)
+- Feature components live in feature folders (`products/`, `orders/`)
+- Shared/reusable components live in `shared/`
+- Component files MUST use PascalCase naming
+
+---
+
+### hooks/
+
+Reusable React hooks for client-side logic.
+
+**Responsibilities:**
+- Encapsulate reusable client-side logic
+- Wrap App Bridge APIs
+- Manage UI state patterns (pagination, form errors, toast)
+
+**Rules:**
+- Hooks MUST start with `use` prefix
+- Hooks MUST NOT contain server-side logic — use `.server.js` for that
+- Hooks MUST NOT call services or database layers directly
+- If a hook exceeds 60 lines, extract sub-hooks or move logic to a utility
+
+---
+
+## 3. Routing Structure
+
+### Naming Conventions
+
+React Router v7 uses dot-delimited file names for nested routes.
+
+| URL Path | Route File | Layout |
+|----------|-----------|--------|
+| `/` | `_index.jsx` | Root |
+| `/products` | `products.jsx` | Root |
+| `/products/new` | `products.new.jsx` | Root |
+| `/products/:id` | `products.$id.jsx` | Root |
+| `/orders` | `orders.jsx` | Root |
+| `/orders/:id` | `orders.$id.jsx` | Root |
+| `/settings` | `settings.jsx` | Root |
+| `/settings/billing` | `settings.billing.jsx` | Settings layout |
+| `/settings/plan` | `settings.plan.jsx` | Settings layout |
+| `/auth/*` | `auth.$.jsx` | None |
+| `/auth/callback` | `auth.callback.jsx` | None |
+| `/webhooks` | `webhooks.jsx` | None (API) |
+| `/api/healthcheck` | `api.healthcheck.jsx` | None (API) |
+
+### Route File Structure
+
+Every route file MUST follow this exact structure:
+
+```javascript
+// app/routes/products.jsx
+
+// 1. Imports — services, validators, utilities
+import { data } from "react-router";
+import { authenticate } from "~/services/auth.server";
+import { ProductService } from "~/services/product.server";
+import { AppError, ErrorType } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+// 2. Loader — data fetching ONLY
+export async function loader({ request }) {
+  const requestId = crypto.randomUUID();
+  try {
+    const { admin, session } = await authenticate(request);
+    const products = await ProductService.list(admin, session.shop);
+    return data({ success: true, products });
+  } catch (error) {
+    // error handling (see error-handling.mdc)
+  }
+}
+
+// 3. Action — mutations ONLY (if needed)
+export async function action({ request }) {
+  // ...
+}
+
+// 4. Default export — UI component
+export default function ProductsPage() {
+  // ...
+}
+```
+
+### Rules
+
+- API-only routes (webhooks, healthcheck) MUST NOT export a default component
+- Auth routes MUST NOT contain business logic — delegate to `auth.server.js`
+- Every route MUST authenticate via `authenticate()` — NEVER access session directly
+- Nested routes MUST use dot notation: `settings.billing.jsx`, NOT folders
+
+---
+
+## 4. Service Layer Separation
+
+### The Immutable Rule
+
+```
+routes/  →  services/  →  db/ + graphql/
+  ↓
+components/
+```
+
+**Routes call services. Services call db and graphql. Components render data. Nothing else.**
+
+### Service File Pattern
+
+```javascript
+// app/services/product.server.js
+import { ProductDB } from "~/db/product.db";
+import { PRODUCT_CREATE_MUTATION } from "~/graphql/mutations/products";
+import { handleShopifyGraphQLResponse } from "~/utils/shopify-errors.server";
+import { businessError, externalApiError } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+export class ProductService {
+  /**
+   * @param {object} admin - Shopify Admin API context
+   * @param {string} shop - Shop domain (multi-tenant key)
+   * @param {object} input - Validated product input
+   */
+  static async create(admin, shop, input) {
+    // 1. Business rule enforcement
+    const count = await ProductDB.countByShop(shop);
+    const plan = await ProductDB.getShopPlan(shop);
+
+    if (count >= plan.productLimit) {
+      throw businessError(
+        `Cannot create more than ${plan.productLimit} products on the ${plan.name} plan.`,
+        "PLAN_LIMIT_EXCEEDED"
+      );
+    }
+
+    // 2. External API call
+    let response;
+    try {
+      response = await admin.graphql(PRODUCT_CREATE_MUTATION, {
+        variables: { input },
+      });
+    } catch (error) {
+      throw externalApiError(
+        "Failed to create product via Shopify API.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true
+      );
+    }
+
+    const body = await response.json();
+    const product = handleShopifyGraphQLResponse(body, "productCreate", { shop });
+
+    // 3. Persist locally
+    await ProductDB.create({
+      shopifyId: product.id,
+      title: product.title,
+      shop,
+    });
+
+    return product;
+  }
+
+  static async list(admin, shop) {
+    return ProductDB.findByShop(shop);
+  }
+
+  static async getById(admin, shop, id) {
+    const product = await ProductDB.findById(shop, id);
+    if (!product) {
+      throw businessError("Product not found.", "PRODUCT_NOT_FOUND");
+    }
+    return product;
+  }
+}
+```
+
+### Enforcement Rules
+
+1. Routes MUST NOT import from `db/` or `graphql/` — ALWAYS go through `services/`
+2. Services MUST NOT import from `routes/` or `components/`
+3. DB layer MUST NOT import from `services/` — dependency flows one way
+4. Services MUST accept `shop` as a parameter — NEVER read from session directly
+5. Services MUST throw `AppError` — NEVER return error objects
+
+---
+
+## 5. Multi-Tenant Structure
+
+### Shop-Based Isolation
+
+Every data operation MUST be scoped to a shop. There are no global queries that span shops.
+
+### Enforcement Points
+
+| Layer | Isolation Mechanism |
+|-------|--------------------|
+| Routes | Extract `session.shop` from authentication, pass to service |
+| Services | Accept `shop` parameter, pass to DB and GraphQL layers |
+| DB | Every query MUST include `WHERE shop = ?` — enforced by DB access functions |
+| Jobs | Job payload MUST include `shop` — workers use it to scope all operations |
+| Webhooks | Extract shop from `X-Shopify-Shop-Domain` header |
+
+### Database Schema Pattern
+
+```prisma
+model Product {
+  id        String   @id @default(cuid())
+  shopifyId String
+  title     String
+  shop      String   // REQUIRED — multi-tenant key
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([shop, shopifyId])
+  @@index([shop])
+}
+```
+
+**Rules:**
+- Every model MUST have a `shop` field — no exceptions
+- Every model MUST have a composite unique index on `[shop, <externalId>]`
+- Every model MUST have a standalone index on `shop` for query performance
+- NEVER run queries without a `shop` filter — this is a data leak vector
+
+---
+
+## 6. Webhook Architecture
+
+### Structure
+
+```
+app/webhooks/
+├── dispatcher.server.js       # Topic → handler routing
+├── handlers/
+│   ├── app-uninstalled.js     # Cleanup on app uninstall
+│   ├── products-update.js     # Product sync
+│   ├── orders-create.js       # Order processing
+│   ├── shop-update.js         # Shop data sync
+│   └── customers-data-request.js  # GDPR compliance
+└── middleware/
+    ├── verify-hmac.js         # HMAC signature verification
+    └── idempotency.js         # Deduplication via webhook ID
+```
+
+### Dispatcher Pattern
+
+```javascript
+// app/webhooks/dispatcher.server.js
+import { handleAppUninstalled } from "./handlers/app-uninstalled";
+import { handleProductsUpdate } from "./handlers/products-update";
+import { handleOrdersCreate } from "./handlers/orders-create";
+import { handleShopUpdate } from "./handlers/shop-update";
+import { handleCustomersDataRequest } from "./handlers/customers-data-request";
+import { logger } from "~/utils/logger.server";
+
+const HANDLER_MAP = {
+  "app/uninstalled": handleAppUninstalled,
+  "products/update": handleProductsUpdate,
+  "orders/create": handleOrdersCreate,
+  "shop/update": handleShopUpdate,
+  "customers/data_request": handleCustomersDataRequest,
+};
+
+/**
+ * @param {string} topic
+ * @param {string} shop
+ * @param {object} payload
+ */
+export async function dispatchWebhook(topic, shop, payload) {
+  const handler = HANDLER_MAP[topic];
+
+  if (!handler) {
+    logger.warn({ message: `No handler registered for topic: ${topic}`, shop });
+    return;
+  }
+
+  await handler(shop, payload);
+}
+```
+
+### Handler Pattern
+
+```javascript
+// app/webhooks/handlers/products-update.js
+import { ProductService } from "~/services/product.server";
+import { logger } from "~/utils/logger.server";
+
+/**
+ * @param {string} shop
+ * @param {object} payload
+ */
+export async function handleProductsUpdate(shop, payload) {
+  logger.info({
+    message: "Processing products/update webhook",
+    shop,
+    productId: payload.id,
+  });
+
+  await ProductService.syncFromShopify(shop, payload);
+}
+```
+
+### Rules
+
+1. Every handler MUST be a pure async function accepting `(shop, payload)`
+2. Handlers MUST delegate to the service layer — NEVER contain business logic
+3. The dispatcher MUST be the only file that imports handlers
+4. New webhook topics MUST be added to `HANDLER_MAP` — NEVER create ad-hoc routing
+
+---
+
+## 7. Queue / Jobs Structure
+
+### Structure
+
+```
+app/jobs/
+├── queues.server.js            # Queue instances + config
+├── producers/                  # Enqueue functions
+│   ├── sync-products.js
+│   ├── send-notification.js
+│   └── generate-report.js
+└── workers/                    # Job processors
+    ├── sync-products.worker.js
+    ├── send-notification.worker.js
+    └── generate-report.worker.js
+```
+
+### Queue Configuration
+
+```javascript
+// app/jobs/queues.server.js
+import { Queue } from "bullmq";
+import { redisConnection } from "~/config/redis";
+
+const DEFAULT_JOB_OPTIONS = {
+  attempts: 5,
+  backoff: { type: "exponential", delay: 2000 },
+  removeOnComplete: 1000,
+  removeOnFail: 5000,
+};
+
+export const productSyncQueue = new Queue("product-sync", {
+  connection: redisConnection,
+  defaultJobOptions: DEFAULT_JOB_OPTIONS,
+});
+
+export const notificationQueue = new Queue("notifications", {
+  connection: redisConnection,
+  defaultJobOptions: { ...DEFAULT_JOB_OPTIONS, attempts: 3 },
+});
+
+export const reportQueue = new Queue("reports", {
+  connection: redisConnection,
+  defaultJobOptions: { ...DEFAULT_JOB_OPTIONS, attempts: 2 },
+});
+```
+
+### Producer Pattern
+
+```javascript
+// app/jobs/producers/sync-products.js
+import { productSyncQueue } from "../queues.server";
+
+/**
+ * @param {string} shop
+ * @param {string} productId
+ */
+export async function enqueueSyncProduct(shop, productId) {
+  await productSyncQueue.add(
+    "sync-single",
+    { shop, productId },
+    { jobId: `sync-${shop}-${productId}` } // Deduplicate
+  );
+}
+```
+
+### Worker Pattern
+
+```javascript
+// app/jobs/workers/sync-products.worker.js
+import { Worker } from "bullmq";
+import { redisConnection } from "~/config/redis";
+import { ProductService } from "~/services/product.server";
+import { logger } from "~/utils/logger.server";
+
+const worker = new Worker(
+  "product-sync",
+  async (job) => {
+    const { shop, productId } = job.data;
+
+    logger.info({
+      message: "Processing product sync job",
+      shop,
+      productId,
+      attempt: job.attemptsMade + 1,
+    });
+
+    await ProductService.syncFromShopify(shop, productId);
+  },
+  { connection: redisConnection }
+);
+
+worker.on("failed", (job, error) => {
+  logger.error({
+    type: "JOB_FAILURE",
+    message: `Product sync failed after ${job?.attemptsMade} attempts`,
+    shop: job?.data.shop,
+    productId: job?.data.productId,
+    error: error.message,
+    willRetry: (job?.attemptsMade ?? 0) < 5,
+  });
+});
+
+export default worker;
+```
+
+### Rules
+
+1. Job data MUST always include `shop` — workers MUST scope all operations by shop
+2. Producers MUST use `jobId` for deduplication when applicable
+3. Workers MUST NOT access request context — they run outside the HTTP lifecycle
+4. Workers MUST run in a separate process — NEVER import workers into route files
+5. Every worker MUST log on start, completion, and failure
+
+---
+
+## 8. GraphQL Layer Structure
+
+### Structure
+
+```
+app/graphql/
+├── queries/
+│   ├── products.js       # Product read operations
+│   ├── orders.js         # Order read operations
+│   ├── shop.js           # Shop info queries
+│   └── inventory.js      # Inventory read operations
+├── mutations/
+│   ├── products.js       # Product write operations
+│   ├── orders.js         # Order write operations
+│   └── inventory.js      # Inventory adjustments
+└── fragments/
+    ├── product.js        # Product field fragments
+    ├── order.js          # Order field fragments
+    └── money.js          # MoneyV2 fragment
+```
+
+### Query Pattern
+
+```javascript
+// app/graphql/queries/products.js
+import { PRODUCT_FIELDS } from "../fragments/product";
+
+export const GET_PRODUCTS = `#graphql
+  ${PRODUCT_FIELDS}
+  query GetProducts($first: Int!, $after: String) {
+    products(first: $first, after: $after) {
+      edges {
+        node {
+          ...ProductFields
+        }
+        cursor
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+`;
+
+export const GET_PRODUCT_BY_ID = `#graphql
+  ${PRODUCT_FIELDS}
+  query GetProduct($id: ID!) {
+    product(id: $id) {
+      ...ProductFields
+    }
+  }
+`;
+```
+
+### Fragment Pattern
+
+```javascript
+// app/graphql/fragments/product.js
+import { MONEY_FIELDS } from "./money";
+
+export const PRODUCT_FIELDS = `#graphql
+  ${MONEY_FIELDS}
+  fragment ProductFields on Product {
+    id
+    title
+    handle
+    status
+    totalInventory
+    priceRangeV2 {
+      minVariantPrice {
+        ...MoneyFields
+      }
+      maxVariantPrice {
+        ...MoneyFields
+      }
+    }
+    images(first: 1) {
+      edges {
+        node {
+          url
+          altText
+        }
+      }
+    }
+  }
+`;
+```
+
+```javascript
+// app/graphql/fragments/money.js
+export const MONEY_FIELDS = `#graphql
+  fragment MoneyFields on MoneyV2 {
+    amount
+    currencyCode
+  }
+`;
+```
+
+### Rules
+
+1. GraphQL strings MUST live in `graphql/` — NEVER inline in service or route files
+2. Fragments MUST be used for any field set repeated in 2+ operations
+3. All exports MUST be named constants in UPPER_SNAKE_CASE
+4. Mutations MUST always request `userErrors { field message code }` — no exceptions
+5. Queries MUST include pagination fields (`pageInfo`, `cursor`) for list operations
+
+---
+
+## 9. Extension Support
+
+### Theme App Extension
+
+```
+extensions/theme-app-extension/
+├── blocks/
+│   ├── app-embed.liquid         # App embed block
+│   └── product-widget.liquid    # Product page block
+├── snippets/
+│   └── shared-styles.liquid     # Reusable Liquid partials
+├── assets/
+│   ├── app.js                   # Client-side JavaScript
+│   └── app.css                  # Extension styles
+└── locales/
+    └── en.default.json          # Translations
+```
+
+### Checkout UI Extension
+
+```
+extensions/checkout-ui/
+├── src/
+│   └── Checkout.jsx             # Extension entry point
+├── shopify.extension.toml       # Extension config
+└── locales/
+    └── en.default.json
+```
+
+### Shopify Functions
+
+```
+extensions/functions/discount-function/
+├── src/
+│   └── run.js                   # Function entry point
+├── input.graphql                # Input query
+├── shopify.extension.toml       # Function config
+└── tests/
+    └── run.test.js              # Function tests
+```
+
+### Rules
+
+1. Extensions MUST live in the top-level `extensions/` folder — NEVER inside `app/`
+2. Each extension MUST have its own `shopify.extension.toml`
+3. Theme extensions MUST NOT import from `app/` — they are deployed independently
+4. Function code MUST be self-contained — no shared imports from the main app
+
+---
+
+## 10. Infrastructure Alignment
+
+### Redis
+
+```javascript
+// config/redis.js
+export const redisConnection = {
+  host: process.env.REDIS_HOST || "127.0.0.1",
+  port: parseInt(process.env.REDIS_PORT || "6379", 10),
+  password: process.env.REDIS_PASSWORD || undefined,
+  maxRetriesPerRequest: null, // Required by BullMQ
+};
+```
+
+### BullMQ Integration
+
+| Component | Location | Process |
+|-----------|----------|---------|
+| Queue definitions | `app/jobs/queues.server.js` | Main app |
+| Producers | `app/jobs/producers/*.js` | Main app (called from services) |
+| Workers | `app/jobs/workers/*.js` | Separate worker process |
+| Worker runner | `scripts/run-workers.js` | Initiated separately |
+
+### Scaling Strategy
+
+```
+┌─────────────────────────────────────────────┐
+│              Load Balancer                   │
+└──────────────────┬──────────────────────────┘
+                   │
+        ┌──────────┼──────────┐
+        │          │          │
+   ┌────▼────┐ ┌──▼────┐ ┌──▼────┐
+   │ App 1   │ │ App 2 │ │ App 3 │   ← HTTP (routes, webhooks)
+   └─────────┘ └───────┘ └───────┘
+        │          │          │
+        └──────────┼──────────┘
+                   │
+            ┌──────▼──────┐
+            │    Redis    │               ← Queue broker
+            └──────┬──────┘
+                   │
+        ┌──────────┼──────────┐
+        │          │          │
+   ┌────▼────┐ ┌──▼────┐ ┌──▼────┐
+   │Worker 1 │ │Worker 2│ │Worker 3│   ← Background processing
+   └─────────┘ └───────┘ └───────┘
+        │          │          │
+        └──────────┼──────────┘
+                   │
+            ┌──────▼──────┐
+            │  PostgreSQL │               ← Persistent storage
+            └─────────────┘
+```
+
+### Rules
+
+1. App instances MUST be stateless — session data lives in the database
+2. Workers MUST run as separate processes — NEVER as in-process threads
+3. Redis MUST be the only shared state between app instances and workers
+4. Database connections MUST use connection pooling (Prisma handles this)
+
+---
+
+## 11. Naming Conventions
+
+### File Naming
+
+| Type | Convention | Example |
+|------|-----------|---------|
+| Route files | kebab-case with dots | `products.$id.jsx` |
+| Service files | kebab-case + `.server.js` | `product.server.js` |
+| DB access files | kebab-case + `.db.js` | `product.db.js` |
+| Validator files | kebab-case + `.schema.js` | `product.schema.js` |
+| GraphQL files | kebab-case + `.js` | `products.js` |
+| Components | PascalCase + `.jsx` | `ProductCard.jsx` |
+| Hooks | camelCase starting with `use` + `.js` | `useToast.js` |
+| Workers | kebab-case + `.worker.js` | `sync-products.worker.js` |
+| Utilities | kebab-case + `.js` or `.server.js` | `logger.server.js` |
+| Webhook handlers | kebab-case matching topic | `products-update.js` |
+| Config files | kebab-case + `.js` | `redis.js` |
+
+### Folder Naming
+
+- ALL lowercase
+- Hyphen-separated for multi-word: `theme-app-extension/`
+- NEVER use camelCase or PascalCase for folders
+- Plural for collections: `routes/`, `services/`, `hooks/`
+- Singular for feature folders inside components: `products/`, `orders/`
+
+### Export Naming
+
+| Type | Convention | Example |
+|------|-----------|---------|
+| Services | PascalCase class with static methods | `ProductService` |
+| DB access | PascalCase class with static methods | `ProductDB` |
+| GraphQL constants | UPPER_SNAKE_CASE | `GET_PRODUCTS` |
+| Schema validators | camelCase with Schema suffix | `productSchema` |
+| Error factories | camelCase | `businessError()` |
+| Hooks | camelCase starting with `use` | `useToast()` |
+| Components | PascalCase | `ProductCard` |
+
+---
+
+## 12. Anti-Patterns
+
+These are FORBIDDEN. Any occurrence in code review MUST be blocked.
+
+### 12.1 Business Logic in Routes
+
+```javascript
+// ❌ FORBIDDEN — route contains database query and business logic
+export async function loader({ request }) {
+  const { session } = await authenticate(request);
+  const products = await db.product.findMany({ where: { shop: session.shop } });
+  const filtered = products.filter(p => p.status === "ACTIVE");
+  return data({ products: filtered });
+}
+
+// ✅ REQUIRED — route delegates to service
+export async function loader({ request }) {
+  const { admin, session } = await authenticate(request);
+  const products = await ProductService.listActive(admin, session.shop);
+  return data({ success: true, products });
+}
+```
+
+### 12.2 Mixing UI and Backend in Services
+
+```javascript
+// ❌ FORBIDDEN — service imports UI libraries
+import { Banner } from "@shopify/polaris";
+
+export function showError(message) {
+  return <Banner tone="critical">{message}</Banner>;
+}
+```
+
+### 12.3 Direct Database Access in Routes
+
+```javascript
+// ❌ FORBIDDEN — route imports Prisma directly
+import { db } from "~/db/prisma.server";
+
+export async function action({ request }) {
+  await db.product.create({ data: { ... } });
+}
+
+// ✅ REQUIRED — route calls service, service calls DB layer
+export async function action({ request }) {
+  const product = await ProductService.create(admin, shop, input);
+}
+```
+
+### 12.4 GraphQL Strings in Services
+
+```javascript
+// ❌ FORBIDDEN — GraphQL inline in service
+const response = await admin.graphql(`
+  mutation { productCreate(input: $input) { ... } }
+`);
+
+// ✅ REQUIRED — import from graphql/ layer
+import { PRODUCT_CREATE_MUTATION } from "~/graphql/mutations/products";
+const response = await admin.graphql(PRODUCT_CREATE_MUTATION, { variables });
+```
+
+### 12.5 No Multi-Tenant Isolation
+
+```javascript
+// ❌ FORBIDDEN — query without shop filter
+const products = await db.product.findMany();
+
+// ✅ REQUIRED — always filter by shop
+const products = await db.product.findMany({ where: { shop } });
+```
+
+### 12.6 Dumping Everything in Utils
+
+```javascript
+// ❌ FORBIDDEN
+app/utils/
+  helpers.js        // What helpers? For what domain?
+  misc.js           // Meaningless name
+  functions.js      // Every file contains functions
+
+// ✅ REQUIRED — named by purpose
+app/utils/
+  errors.js
+  logger.server.js
+  shopify-errors.server.js
+  date.js
+  money.js
+```
+
+### 12.7 Workers in the Main Process
+
+```javascript
+// ❌ FORBIDDEN — worker imported inside a route
+import syncWorker from "~/jobs/workers/sync-products.worker";
+
+export async function action({ request }) {
+  // worker runs in-process with the HTTP server
+}
+
+// ✅ REQUIRED — workers run via separate script
+// scripts/run-workers.js
+import "~/jobs/workers/sync-products.worker";
+import "~/jobs/workers/send-notification.worker";
+```
+
+### 12.8 Catch-All Validation
+
+```javascript
+// ❌ FORBIDDEN — no validation before service call
+export async function action({ request }) {
+  const formData = await request.formData();
+  const title = formData.get("title");
+  await ProductService.create(admin, shop, { title });
+}
+
+// ✅ REQUIRED — validate with Zod schema first
+export async function action({ request }) {
+  const formData = await request.formData();
+  const parsed = productSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) {
+    return data({ success: false, error: { type: "VALIDATION_ERROR", fields: parsed.error.flatten().fieldErrors } }, { status: 400 });
+  }
+  await ProductService.create(admin, shop, parsed.data);
+}
+```
+
+---
+
+## 13. Example Implementation
+
+### Route File
+
+```javascript
+// app/routes/products.new.jsx
+import { data, redirect } from "react-router";
+import { authenticate } from "~/services/auth.server";
+import { ProductService } from "~/services/product.server";
+import { productSchema } from "~/validators/product.schema";
+import { AppError, ErrorType } from "~/utils/errors";
+import { logger } from "~/utils/logger.server";
+
+export async function action({ request }) {
+  const requestId = crypto.randomUUID();
+
+  try {
+    const { admin, session } = await authenticate(request);
+
+    const formData = await request.formData();
+    const parsed = productSchema.safeParse(Object.fromEntries(formData));
+
+    if (!parsed.success) {
+      return data(
+        {
+          success: false,
+          error: {
+            type: "VALIDATION_ERROR",
+            message: "Invalid input",
+            fields: parsed.error.flatten().fieldErrors,
+          },
+        },
+        { status: 400 }
+      );
+    }
+
+    const product = await ProductService.create(admin, session.shop, parsed.data);
+    return redirect(`/products/${product.id}`);
+  } catch (error) {
+    if (error instanceof AppError) {
+      logger.error({
+        type: error.type,
+        message: error.message,
+        shop: error.context?.shop,
+        route: "products.new.action",
+        requestId,
+      });
+
+      return data(
+        { success: false, error: error.toClientResponse() },
+        { status: error.statusCode }
+      );
+    }
+
+    logger.error({
+      type: "SYSTEM_ERROR",
+      message: error instanceof Error ? error.message : "Unknown error",
+      route: "products.new.action",
+      requestId,
+    });
+
+    return data(
+      {
+        success: false,
+        error: { type: "SYSTEM_ERROR", message: "An unexpected error occurred.", requestId },
+      },
+      { status: 500 }
+    );
+  }
+}
+
+export default function NewProductPage() {
+  return (
+    <s-page heading="Create Product">
+      <s-section>
+        {/* ProductForm component handles the UI */}
+      </s-section>
+    </s-page>
+  );
+}
+```
+
+### Service File
+
+```javascript
+// app/services/product.server.js
+import { ProductDB } from "~/db/product.db";
+import { PRODUCT_CREATE_MUTATION } from "~/graphql/mutations/products";
+import { handleShopifyGraphQLResponse } from "~/utils/shopify-errors.server";
+import { businessError, externalApiError } from "~/utils/errors";
+
+export class ProductService {
+  static async create(admin, shop, input) {
+    const count = await ProductDB.countByShop(shop);
+    const plan = await ProductDB.getShopPlan(shop);
+
+    if (count >= plan.productLimit) {
+      throw businessError(
+        `Product limit reached for ${plan.name} plan.`,
+        "PLAN_LIMIT_EXCEEDED"
+      );
+    }
+
+    let response;
+    try {
+      response = await admin.graphql(PRODUCT_CREATE_MUTATION, {
+        variables: { input: { title: input.title, descriptionHtml: input.description } },
+      });
+    } catch (error) {
+      throw externalApiError(
+        "Failed to create product.",
+        "shopify_admin_api",
+        error instanceof Error ? error : undefined,
+        true
+      );
+    }
+
+    const body = await response.json();
+    const product = handleShopifyGraphQLResponse(body, "productCreate", { shop });
+
+    await ProductDB.create({ shopifyId: product.id, title: product.title, shop });
+
+    return product;
+  }
+}
+```
+
+### Validator File
+
+```javascript
+// app/validators/product.schema.js
+import { z } from "zod";
+
+export const productSchema = z.object({
+  title: z
+    .string()
+    .min(1, "Title is required")
+    .max(255, "Title must be 255 characters or less"),
+  description: z
+    .string()
+    .max(5000, "Description must be 5000 characters or less")
+    .optional()
+    .default(""),
+  price: z
+    .string()
+    .transform((val) => parseFloat(val))
+    .refine((val) => !isNaN(val) && val >= 0, "Price must be a positive number"),
+  status: z.enum(["ACTIVE", "DRAFT", "ARCHIVED"]).default("DRAFT"),
+});
+```
+
+### DB Access File
+
+```javascript
+// app/db/product.db.js
+import { db } from "./prisma.server";
+
+export class ProductDB {
+  static async findByShop(shop) {
+    return db.product.findMany({
+      where: { shop },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  static async findById(shop, id) {
+    return db.product.findFirst({
+      where: { id, shop },
+    });
+  }
+
+  static async countByShop(shop) {
+    return db.product.count({ where: { shop } });
+  }
+
+  static async create(data) {
+    return db.product.create({ data });
+  }
+
+  static async getShopPlan(shop) {
+    return db.shopPlan.findUnique({ where: { shop } });
+  }
+}
+```
+
+### GraphQL Mutation File
+
+```javascript
+// app/graphql/mutations/products.js
+import { PRODUCT_FIELDS } from "../fragments/product";
+
+export const PRODUCT_CREATE_MUTATION = `#graphql
+  ${PRODUCT_FIELDS}
+  mutation productCreate($input: ProductInput!) {
+    productCreate(input: $input) {
+      product {
+        ...ProductFields
+      }
+      userErrors {
+        field
+        message
+        code
+      }
+    }
+  }
+`;
+
+export const PRODUCT_UPDATE_MUTATION = `#graphql
+  ${PRODUCT_FIELDS}
+  mutation productUpdate($input: ProductInput!) {
+    productUpdate(input: $input) {
+      product {
+        ...ProductFields
+      }
+      userErrors {
+        field
+        message
+        code
+      }
+    }
+  }
+`;
+```

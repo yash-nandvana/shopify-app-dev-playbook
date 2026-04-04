@@ -1,0 +1,1707 @@
+---
+description: "Production-grade testing strategy for Shopify app development"
+globs: ["tests/**/*", "app/services/**/*", "app/routes/**/*", "app/db/**/*"]
+alwaysApply: false
+---
+
+# Testing Strategy — Shopify App Standard
+
+---
+
+## 1. Testing Principles
+
+### Immutable Rules
+
+1. **Every critical path MUST be tested** — authentication, data mutations, billing, webhooks, background jobs
+2. **Tests MUST be deterministic** — same input, same result, every time, on every machine
+3. **No flaky tests** — any test that fails intermittently MUST be fixed or removed immediately
+4. **No real external API calls** — Shopify Admin API, Redis, and third-party services MUST be mocked
+5. **ALWAYS mock Shopify API** — use deterministic mock responses, NEVER hit live endpoints
+6. **Tests MUST validate behavior, not implementation** — test WHAT the code does, not HOW it does it
+7. **Tests MUST isolate external dependencies** — DB, cache, queues, APIs are all boundaries to mock or isolate
+8. **Every PR MUST pass all tests** — no merging with broken or skipped tests
+9. **Tests MUST run fast** — unit tests under 5 seconds total, integration under 30 seconds, E2E under 2 minutes
+
+### Testing Mandate
+
+```
+If it handles money        → it MUST be tested.
+If it handles auth         → it MUST be tested.
+If it handles tenant data  → it MUST be tested.
+If it handles webhooks     → it MUST be tested.
+If it can fail silently    → it MUST be tested.
+```
+
+---
+
+## 2. Testing Pyramid
+
+```
+            ┌───────────┐
+            │   E2E     │   ~10% of tests
+            │ (Playwright)│   Full user flows in embedded app
+            ├───────────┤
+            │Integration│   ~30% of tests
+            │(Vitest +  │   Loader/action + DB + service
+            │ Supertest)│   together
+            ├───────────┤
+            │   Unit    │   ~60% of tests
+            │ (Vitest)  │   Services, validators, utilities
+            └───────────┘
+```
+
+### Layer Definitions
+
+| Layer | Tests | Mocked | Real |
+|-------|-------|--------|------|
+| **Unit** | Service functions, validators, error factories, utilities | DB, GraphQL API, Redis, BullMQ | Business logic only |
+| **Integration** | Loader/action + service + DB, webhook pipeline | Shopify API, Redis, external services | DB (test database), service layer |
+| **E2E** | Full user flows, embedded app UI, navigation | None (or Shopify API via intercept) | Everything running locally |
+
+### Where Each Layer Applies
+
+| Shopify App Component | Unit | Integration | E2E |
+|----------------------|------|-------------|-----|
+| Service layer | ✅ Primary | ✅ With DB | — |
+| Validators (Zod) | ✅ Primary | — | — |
+| Loaders/Actions | — | ✅ Primary | ✅ |
+| DB access layer | ✅ With mock | ✅ With test DB | — |
+| GraphQL utilities | ✅ Primary | — | — |
+| Webhook handlers | ✅ Primary | ✅ Full pipeline | — |
+| Background jobs | ✅ Primary | ✅ With test queue | — |
+| Error handling | ✅ Primary | ✅ Error responses | — |
+| UI components | — | — | ✅ Primary |
+| Auth flow | — | ✅ Primary | ✅ |
+
+---
+
+## 3. Unit Testing Strategy
+
+### Focus Areas
+
+- Service layer functions
+- Validator schemas
+- Error factories and utilities
+- GraphQL response handlers
+- Data transformation logic
+
+### Mocking Strategy
+
+```javascript
+// Mock the DB layer — services depend on DB classes
+vi.mock("~/db/product.db");
+vi.mock("~/db/shop.db");
+
+// Mock the GraphQL admin client
+const mockAdmin = {
+  graphql: vi.fn(),
+};
+
+// Mock the cache layer
+vi.mock("~/utils/cache.server");
+
+// Mock the logger (prevent output noise)
+vi.mock("~/utils/logger.server");
+```
+
+### Service Unit Test — Full Example
+
+```javascript
+// tests/unit/services/product.service.test.js
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ProductService } from "~/services/product.server";
+import { ProductDB } from "~/db/product.db";
+import { ShopDB } from "~/db/shop.db";
+import { TenantCache } from "~/utils/cache.server";
+
+vi.mock("~/db/product.db");
+vi.mock("~/db/shop.db");
+vi.mock("~/utils/cache.server");
+vi.mock("~/utils/logger.server");
+
+describe("ProductService", () => {
+  const shop = "test-store.myshopify.com";
+  const mockAdmin = { graphql: vi.fn() };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe("create", () => {
+    it("throws PLAN_LIMIT_EXCEEDED when product limit is reached", async () => {
+      ProductDB.countByShop.mockResolvedValue(10);
+      ShopDB.getPlan.mockResolvedValue({ name: "free", productLimit: 10 });
+
+      await expect(
+        ProductService.create(mockAdmin, shop, { title: "New Product" })
+      ).rejects.toMatchObject({
+        type: "BUSINESS_ERROR",
+        code: "PLAN_LIMIT_EXCEEDED",
+      });
+
+      // Verify no API call was made
+      expect(mockAdmin.graphql).not.toHaveBeenCalled();
+    });
+
+    it("creates product when under plan limit", async () => {
+      ProductDB.countByShop.mockResolvedValue(3);
+      ShopDB.getPlan.mockResolvedValue({ name: "pro", productLimit: 100 });
+
+      mockAdmin.graphql.mockResolvedValue({
+        json: () =>
+          Promise.resolve({
+            data: {
+              productCreate: {
+                product: {
+                  id: "gid://shopify/Product/123",
+                  title: "New Product",
+                  handle: "new-product",
+                  status: "DRAFT",
+                },
+                userErrors: [],
+              },
+            },
+          }),
+      });
+
+      ProductDB.create.mockResolvedValue({
+        id: "local-1",
+        shopifyId: "gid://shopify/Product/123",
+        title: "New Product",
+        shop,
+      });
+
+      const result = await ProductService.create(mockAdmin, shop, {
+        title: "New Product",
+      });
+
+      expect(result.title).toBe("New Product");
+      expect(result.shopifyId).toBe("gid://shopify/Product/123");
+
+      // Verify DB was called with shop
+      expect(ProductDB.create).toHaveBeenCalledWith(
+        expect.objectContaining({ shop })
+      );
+
+      // Verify cache was invalidated
+      expect(TenantCache.invalidate).toHaveBeenCalledWith(shop, "products");
+    });
+
+    it("throws EXTERNAL_API_ERROR when Shopify API fails", async () => {
+      ProductDB.countByShop.mockResolvedValue(1);
+      ShopDB.getPlan.mockResolvedValue({ name: "pro", productLimit: 100 });
+
+      mockAdmin.graphql.mockRejectedValue(new Error("Network timeout"));
+
+      await expect(
+        ProductService.create(mockAdmin, shop, { title: "Test" })
+      ).rejects.toMatchObject({
+        type: "EXTERNAL_API_ERROR",
+        code: "SHOPIFY_ADMIN_API_ERROR",
+      });
+    });
+
+    it("throws BUSINESS_ERROR when Shopify returns userErrors", async () => {
+      ProductDB.countByShop.mockResolvedValue(1);
+      ShopDB.getPlan.mockResolvedValue({ name: "pro", productLimit: 100 });
+
+      mockAdmin.graphql.mockResolvedValue({
+        json: () =>
+          Promise.resolve({
+            data: {
+              productCreate: {
+                product: null,
+                userErrors: [
+                  { field: ["title"], message: "Title is too long", code: "TOO_LONG" },
+                ],
+              },
+            },
+          }),
+      });
+
+      await expect(
+        ProductService.create(mockAdmin, shop, { title: "x".repeat(1000) })
+      ).rejects.toMatchObject({
+        type: "BUSINESS_ERROR",
+        code: "SHOPIFY_USER_ERRORS",
+      });
+    });
+  });
+
+  describe("getById", () => {
+    it("returns product when found", async () => {
+      ProductDB.findById.mockResolvedValue({
+        id: "local-1",
+        shopifyId: "gid://shopify/Product/123",
+        title: "Widget",
+        status: "ACTIVE",
+        shop,
+      });
+
+      const result = await ProductService.getById(mockAdmin, shop, "local-1");
+      expect(result.title).toBe("Widget");
+    });
+
+    it("throws PRODUCT_NOT_FOUND when product does not exist", async () => {
+      ProductDB.findById.mockResolvedValue(null);
+
+      await expect(
+        ProductService.getById(mockAdmin, shop, "nonexistent")
+      ).rejects.toMatchObject({
+        type: "BUSINESS_ERROR",
+        code: "PRODUCT_NOT_FOUND",
+      });
+    });
+
+    it("does not return products from another shop", async () => {
+      ProductDB.findById.mockResolvedValue(null);
+
+      await expect(
+        ProductService.getById(mockAdmin, "other-shop.myshopify.com", "local-1")
+      ).rejects.toMatchObject({
+        code: "PRODUCT_NOT_FOUND",
+      });
+
+      expect(ProductDB.findById).toHaveBeenCalledWith(
+        "other-shop.myshopify.com",
+        "local-1"
+      );
+    });
+  });
+});
+```
+
+### Validator Unit Test
+
+```javascript
+// tests/unit/validators/product.schema.test.js
+import { describe, it, expect } from "vitest";
+import { productSchema } from "~/validators/product.schema";
+
+describe("productSchema", () => {
+  it("validates correct input", () => {
+    const result = productSchema.safeParse({
+      title: "Widget",
+      price: "19.99",
+      status: "ACTIVE",
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data.price).toBe(19.99);
+    expect(result.data.status).toBe("ACTIVE");
+  });
+
+  it("rejects empty title", () => {
+    const result = productSchema.safeParse({
+      title: "",
+      price: "10",
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.error.flatten().fieldErrors.title).toBeDefined();
+  });
+
+  it("rejects negative price", () => {
+    const result = productSchema.safeParse({
+      title: "Widget",
+      price: "-5",
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it("applies default status when omitted", () => {
+    const result = productSchema.safeParse({
+      title: "Widget",
+      price: "10",
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data.status).toBe("DRAFT");
+  });
+
+  it("rejects invalid status", () => {
+    const result = productSchema.safeParse({
+      title: "Widget",
+      price: "10",
+      status: "INVALID",
+    });
+
+    expect(result.success).toBe(false);
+  });
+});
+```
+
+### Error Utility Test
+
+```javascript
+// tests/unit/utils/shopify-errors.test.js
+import { describe, it, expect } from "vitest";
+import { handleShopifyGraphQLResponse } from "~/utils/shopify-errors.server";
+
+describe("handleShopifyGraphQLResponse", () => {
+  it("extracts product from successful response", () => {
+    const body = {
+      data: {
+        productCreate: {
+          product: { id: "gid://123", title: "Test" },
+          userErrors: [],
+        },
+      },
+    };
+
+    const result = handleShopifyGraphQLResponse(body, "productCreate");
+    expect(result.id).toBe("gid://123");
+  });
+
+  it("throws on userErrors", () => {
+    const body = {
+      data: {
+        productCreate: {
+          product: null,
+          userErrors: [{ field: ["title"], message: "Required" }],
+        },
+      },
+    };
+
+    expect(() =>
+      handleShopifyGraphQLResponse(body, "productCreate")
+    ).toThrow();
+  });
+
+  it("throws on GraphQL transport errors", () => {
+    const body = {
+      errors: [{ message: "Internal error" }],
+    };
+
+    expect(() =>
+      handleShopifyGraphQLResponse(body, "productCreate")
+    ).toThrow();
+  });
+});
+```
+
+---
+
+## 4. Integration Testing Strategy
+
+### Focus Areas
+
+- Loader/action → service → DB (real test database)
+- Webhook pipeline (HMAC → dispatcher → handler → DB)
+- Auth flow (session validation)
+- Error propagation through layers
+
+### Test Database
+
+```javascript
+// tests/setup/test-db.js
+import { PrismaClient } from "@prisma/client";
+
+const testDb = new PrismaClient({
+  datasources: { db: { url: process.env.TEST_DATABASE_URL } },
+});
+
+/**
+ * Reset all tables between tests.
+ */
+export async function resetDatabase() {
+  await testDb.$transaction([
+    testDb.jobLog.deleteMany(),
+    testDb.webhookLog.deleteMany(),
+    testDb.product.deleteMany(),
+    testDb.order.deleteMany(),
+    testDb.shopSettings.deleteMany(),
+    testDb.shop.deleteMany(),
+  ]);
+}
+
+/**
+ * Seed a test shop.
+ */
+export async function seedShop(overrides = {}) {
+  return testDb.shop.create({
+    data: {
+      shopDomain: "test-store.myshopify.com",
+      accessToken: "test-token-encrypted",
+      plan: "pro",
+      isActive: true,
+      ...overrides,
+    },
+  });
+}
+
+export { testDb };
+```
+
+### Loader Integration Test
+
+```javascript
+// tests/integration/routes/products.test.js
+import { describe, it, expect, vi, beforeEach, afterAll } from "vitest";
+import { loader } from "~/routes/products";
+import { resetDatabase, seedShop, testDb } from "../../setup/test-db";
+
+// Mock authentication — return a fixed session
+vi.mock("~/services/auth.server", () => ({
+  authenticateRequest: vi.fn().mockResolvedValue({
+    admin: { graphql: vi.fn() },
+    session: { shop: "test-store.myshopify.com", accessToken: "test-token" },
+  }),
+}));
+
+describe("GET /products (loader)", () => {
+  beforeEach(async () => {
+    await resetDatabase();
+    await seedShop();
+  });
+
+  afterAll(async () => {
+    await testDb.$disconnect();
+  });
+
+  it("returns products for the authenticated shop", async () => {
+    // Seed test products
+    await testDb.product.createMany({
+      data: [
+        { shopifyId: "gid://1", title: "Widget", shop: "test-store.myshopify.com" },
+        { shopifyId: "gid://2", title: "Gadget", shop: "test-store.myshopify.com" },
+      ],
+    });
+
+    const request = new Request("http://localhost/products");
+    const response = await loader({ request, params: {}, context: {} });
+
+    const body = await response.json();
+    expect(body.success).toBe(true);
+    expect(body.products).toHaveLength(2);
+  });
+
+  it("does not return products from other shops", async () => {
+    await testDb.product.createMany({
+      data: [
+        { shopifyId: "gid://1", title: "Mine", shop: "test-store.myshopify.com" },
+        { shopifyId: "gid://2", title: "Theirs", shop: "other-store.myshopify.com" },
+      ],
+    });
+
+    const request = new Request("http://localhost/products");
+    const response = await loader({ request, params: {}, context: {} });
+
+    const body = await response.json();
+    expect(body.products).toHaveLength(1);
+    expect(body.products[0].title).toBe("Mine");
+  });
+
+  it("returns empty array when no products exist", async () => {
+    const request = new Request("http://localhost/products");
+    const response = await loader({ request, params: {}, context: {} });
+
+    const body = await response.json();
+    expect(body.success).toBe(true);
+    expect(body.products).toHaveLength(0);
+  });
+});
+```
+
+### Action Integration Test
+
+```javascript
+// tests/integration/routes/products.new.test.js
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { action } from "~/routes/products.new";
+import { resetDatabase, seedShop, testDb } from "../../setup/test-db";
+
+vi.mock("~/services/auth.server", () => ({
+  authenticateRequest: vi.fn().mockResolvedValue({
+    admin: {
+      graphql: vi.fn().mockResolvedValue({
+        json: () =>
+          Promise.resolve({
+            data: {
+              productCreate: {
+                product: { id: "gid://shopify/Product/999", title: "New Widget" },
+                userErrors: [],
+              },
+            },
+          }),
+      }),
+    },
+    session: { shop: "test-store.myshopify.com" },
+  }),
+}));
+
+describe("POST /products/new (action)", () => {
+  beforeEach(async () => {
+    await resetDatabase();
+    await seedShop({ plan: "pro" });
+  });
+
+  it("creates a product with valid input", async () => {
+    const formData = new FormData();
+    formData.set("title", "New Widget");
+    formData.set("price", "29.99");
+
+    const request = new Request("http://localhost/products/new", {
+      method: "POST",
+      body: formData,
+    });
+
+    const response = await action({ request, params: {}, context: {} });
+
+    // Should redirect on success
+    expect(response.status).toBe(302);
+
+    // Verify DB record was created
+    const product = await testDb.product.findFirst({
+      where: { shop: "test-store.myshopify.com" },
+    });
+    expect(product).not.toBeNull();
+    expect(product.title).toBe("New Widget");
+  });
+
+  it("returns 400 for invalid input", async () => {
+    const formData = new FormData();
+    formData.set("title", ""); // Empty title — invalid
+    formData.set("price", "-5"); // Negative — invalid
+
+    const request = new Request("http://localhost/products/new", {
+      method: "POST",
+      body: formData,
+    });
+
+    const response = await action({ request, params: {}, context: {} });
+
+    expect(response.status).toBe(400);
+
+    const body = await response.json();
+    expect(body.success).toBe(false);
+    expect(body.error.type).toBe("VALIDATION_ERROR");
+    expect(body.error.fields.title).toBeDefined();
+  });
+});
+```
+
+### Webhook Integration Test
+
+```javascript
+// tests/integration/webhooks/products-update.test.js
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { dispatchWebhook } from "~/webhooks/dispatcher.server";
+import { resetDatabase, seedShop, testDb } from "../../setup/test-db";
+
+vi.mock("~/utils/logger.server");
+
+describe("Webhook: products/update", () => {
+  const shop = "test-store.myshopify.com";
+
+  beforeEach(async () => {
+    await resetDatabase();
+    await seedShop();
+
+    // Seed existing product for sync
+    await testDb.product.create({
+      data: {
+        shopifyId: "gid://shopify/Product/100",
+        title: "Old Title",
+        shop,
+      },
+    });
+  });
+
+  it("updates product in local DB when webhook fires", async () => {
+    await dispatchWebhook("products/update", shop, {
+      id: 100,
+      title: "Updated Title",
+      handle: "updated-title",
+      status: "active",
+    });
+
+    const product = await testDb.product.findFirst({
+      where: { shop, shopifyId: "gid://shopify/Product/100" },
+    });
+
+    expect(product.title).toBe("Updated Title");
+  });
+
+  it("handles unknown topic gracefully", async () => {
+    // Should not throw — just log a warning
+    await expect(
+      dispatchWebhook("unknown/topic", shop, {})
+    ).resolves.not.toThrow();
+  });
+});
+```
+
+---
+
+## 5. End-to-End Testing
+
+### Focus Areas
+
+- Full user flows in the embedded app
+- Navigation between pages
+- Form submission and error display
+- Toast notifications
+- Loading states
+
+### Playwright Configuration
+
+```javascript
+// playwright.config.js
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "tests/e2e",
+  timeout: 30000,
+  retries: 1,
+  use: {
+    baseURL: "http://localhost:3000",
+    trace: "on-first-retry",
+    screenshot: "only-on-failure",
+  },
+  webServer: {
+    command: "npm run dev",
+    port: 3000,
+    reuseExistingServer: true,
+  },
+});
+```
+
+### E2E Test — Product Creation Flow
+
+```javascript
+// tests/e2e/products/create-product.spec.js
+import { test, expect } from "@playwright/test";
+
+test.describe("Product Creation", () => {
+  test.beforeEach(async ({ page }) => {
+    // Navigate to the embedded app
+    await page.goto("/products/new");
+  });
+
+  test("creates a product with valid input", async ({ page }) => {
+    // Fill form
+    await page.getByLabel("Title").fill("Test Widget");
+    await page.getByLabel("Price").fill("29.99");
+
+    // Submit
+    await page.getByRole("button", { name: "Create Product" }).click();
+
+    // Verify redirect to product detail page
+    await expect(page).toHaveURL(/\/products\/.+/);
+  });
+
+  test("shows validation errors for empty title", async ({ page }) => {
+    // Submit without filling title
+    await page.getByLabel("Price").fill("10");
+    await page.getByRole("button", { name: "Create Product" }).click();
+
+    // Verify error message appears
+    await expect(page.getByText("Title is required")).toBeVisible();
+  });
+
+  test("shows error banner for API failures", async ({ page }) => {
+    // Intercept API to simulate failure
+    await page.route("**/products/new", (route) => {
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: false,
+          error: { type: "SYSTEM_ERROR", message: "An unexpected error occurred." },
+        }),
+      });
+    });
+
+    await page.getByLabel("Title").fill("Test");
+    await page.getByLabel("Price").fill("10");
+    await page.getByRole("button", { name: "Create Product" }).click();
+
+    // Verify error banner is shown
+    await expect(page.locator("s-banner[tone='critical']")).toBeVisible();
+  });
+});
+```
+
+### E2E Test — Settings Flow
+
+```javascript
+// tests/e2e/settings/update-settings.spec.js
+import { test, expect } from "@playwright/test";
+
+test.describe("Settings", () => {
+  test("updates notification email", async ({ page }) => {
+    await page.goto("/settings");
+
+    await page.getByLabel("Notification Email").fill("admin@store.com");
+    await page.getByRole("button", { name: "Save" }).click();
+
+    // Verify success toast
+    await expect(page.getByText("Settings saved")).toBeVisible();
+  });
+});
+```
+
+---
+
+## 6. Shopify API Mocking
+
+### Mock Factory
+
+```javascript
+// tests/mocks/shopify-api.js
+
+/**
+ * Creates a mock admin client with a pre-configured GraphQL response.
+ */
+export function createMockAdmin(responseOverrides = {}) {
+  return {
+    graphql: vi.fn().mockResolvedValue({
+      json: () => Promise.resolve(responseOverrides),
+    }),
+  };
+}
+
+/**
+ * Mock: Successful product creation
+ */
+export function mockProductCreateSuccess(product = {}) {
+  return createMockAdmin({
+    data: {
+      productCreate: {
+        product: {
+          id: "gid://shopify/Product/1",
+          title: "Test Product",
+          handle: "test-product",
+          status: "DRAFT",
+          ...product,
+        },
+        userErrors: [],
+      },
+    },
+  });
+}
+
+/**
+ * Mock: Product creation with userErrors
+ */
+export function mockProductCreateUserErrors(errors = []) {
+  return createMockAdmin({
+    data: {
+      productCreate: {
+        product: null,
+        userErrors: errors.length
+          ? errors
+          : [{ field: ["title"], message: "is too long", code: "TOO_LONG" }],
+      },
+    },
+  });
+}
+
+/**
+ * Mock: GraphQL transport error
+ */
+export function mockGraphQLTransportError(message = "Internal error") {
+  return createMockAdmin({
+    errors: [{ message }],
+  });
+}
+
+/**
+ * Mock: Rate limit (throttled) response
+ */
+export function mockThrottledResponse() {
+  return createMockAdmin({
+    errors: [
+      {
+        message: "Throttled",
+        extensions: { code: "THROTTLED" },
+      },
+    ],
+  });
+}
+
+/**
+ * Mock: Network failure (admin.graphql throws)
+ */
+export function mockNetworkFailure() {
+  return {
+    graphql: vi.fn().mockRejectedValue(new Error("ECONNREFUSED")),
+  };
+}
+```
+
+### Usage in Tests
+
+```javascript
+import { mockProductCreateSuccess, mockThrottledResponse } from "../../mocks/shopify-api";
+
+it("handles successful creation", async () => {
+  const admin = mockProductCreateSuccess({ title: "Custom Title" });
+  const result = await ProductService.create(admin, shop, { title: "Custom Title" });
+  expect(result.title).toBe("Custom Title");
+});
+
+it("handles rate limiting", async () => {
+  const admin = mockThrottledResponse();
+  await expect(
+    ProductService.create(admin, shop, { title: "Test" })
+  ).rejects.toMatchObject({
+    type: "EXTERNAL_API_ERROR",
+  });
+});
+```
+
+---
+
+## 7. Multi-Tenant Testing
+
+### Isolation Tests
+
+Every data-accessing test MUST verify that operations are scoped to the correct shop.
+
+```javascript
+// tests/unit/services/multi-tenant.test.js
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ProductService } from "~/services/product.server";
+import { ProductDB } from "~/db/product.db";
+import { ShopDB } from "~/db/shop.db";
+
+vi.mock("~/db/product.db");
+vi.mock("~/db/shop.db");
+
+describe("Multi-Tenant Isolation", () => {
+  const shopA = "shop-a.myshopify.com";
+  const shopB = "shop-b.myshopify.com";
+  const mockAdmin = { graphql: vi.fn() };
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("ProductDB.findByShop is called with the correct shop", async () => {
+    ProductDB.findByShop.mockResolvedValue([]);
+
+    await ProductService.list(mockAdmin, shopA);
+
+    expect(ProductDB.findByShop).toHaveBeenCalledWith(shopA);
+    expect(ProductDB.findByShop).not.toHaveBeenCalledWith(shopB);
+  });
+
+  it("ProductDB.findById scopes by shop", async () => {
+    ProductDB.findById.mockResolvedValue(null);
+
+    await expect(
+      ProductService.getById(mockAdmin, shopA, "product-1")
+    ).rejects.toMatchObject({ code: "PRODUCT_NOT_FOUND" });
+
+    expect(ProductDB.findById).toHaveBeenCalledWith(shopA, "product-1");
+  });
+
+  it("create stores product with correct shop", async () => {
+    ProductDB.countByShop.mockResolvedValue(0);
+    ShopDB.getPlan.mockResolvedValue({ name: "pro", productLimit: 100 });
+
+    mockAdmin.graphql.mockResolvedValue({
+      json: () =>
+        Promise.resolve({
+          data: {
+            productCreate: {
+              product: { id: "gid://1", title: "Test" },
+              userErrors: [],
+            },
+          },
+        }),
+    });
+
+    ProductDB.create.mockResolvedValue({ id: "local-1", shop: shopA });
+
+    await ProductService.create(mockAdmin, shopA, { title: "Test" });
+
+    expect(ProductDB.create).toHaveBeenCalledWith(
+      expect.objectContaining({ shop: shopA })
+    );
+  });
+});
+```
+
+### Integration — Cross-Tenant Leak Test
+
+```javascript
+// tests/integration/multi-tenant/isolation.test.js
+import { describe, it, expect, beforeEach } from "vitest";
+import { resetDatabase, testDb } from "../../setup/test-db";
+
+describe("Cross-Tenant Data Isolation (DB)", () => {
+  const shopA = "shop-a.myshopify.com";
+  const shopB = "shop-b.myshopify.com";
+
+  beforeEach(async () => {
+    await resetDatabase();
+
+    await testDb.shop.createMany({
+      data: [
+        { shopDomain: shopA, accessToken: "a", plan: "pro" },
+        { shopDomain: shopB, accessToken: "b", plan: "pro" },
+      ],
+    });
+
+    await testDb.product.createMany({
+      data: [
+        { shopifyId: "gid://1", title: "A Product", shop: shopA },
+        { shopifyId: "gid://2", title: "B Product", shop: shopB },
+      ],
+    });
+  });
+
+  it("query scoped to shopA returns only shopA products", async () => {
+    const products = await testDb.product.findMany({ where: { shop: shopA } });
+    expect(products).toHaveLength(1);
+    expect(products[0].title).toBe("A Product");
+  });
+
+  it("query scoped to shopB returns only shopB products", async () => {
+    const products = await testDb.product.findMany({ where: { shop: shopB } });
+    expect(products).toHaveLength(1);
+    expect(products[0].title).toBe("B Product");
+  });
+
+  it("findFirst with wrong shop returns null", async () => {
+    const product = await testDb.product.findFirst({
+      where: { shopifyId: "gid://1", shop: shopB },
+    });
+    expect(product).toBeNull();
+  });
+});
+```
+
+---
+
+## 8. Database Testing
+
+### Test Database Setup
+
+```
+# .env.test
+TEST_DATABASE_URL="postgresql://user:pass@localhost:5432/shopify_app_test"
+```
+
+### Vitest Global Setup
+
+```javascript
+// tests/setup/global-setup.js
+import { execSync } from "node:child_process";
+
+export async function setup() {
+  // Reset test DB schema
+  execSync("npx prisma db push --force-reset", {
+    env: { ...process.env, DATABASE_URL: process.env.TEST_DATABASE_URL },
+  });
+}
+```
+
+```javascript
+// vitest.config.js
+import { defineConfig } from "vitest/config";
+import path from "node:path";
+
+export default defineConfig({
+  test: {
+    globals: true,
+    environment: "node",
+    globalSetup: "./tests/setup/global-setup.js",
+    setupFiles: ["./tests/setup/test-env.js"],
+    alias: {
+      "~": path.resolve(__dirname, "app"),
+    },
+  },
+});
+```
+
+### Data Seeding Utilities
+
+```javascript
+// tests/setup/factories.js
+import { testDb } from "./test-db";
+
+let counter = 0;
+
+export async function createTestShop(overrides = {}) {
+  counter++;
+  return testDb.shop.create({
+    data: {
+      shopDomain: `test-shop-${counter}.myshopify.com`,
+      accessToken: `token-${counter}`,
+      plan: "pro",
+      isActive: true,
+      ...overrides,
+    },
+  });
+}
+
+export async function createTestProduct(shop, overrides = {}) {
+  counter++;
+  return testDb.product.create({
+    data: {
+      shopifyId: `gid://shopify/Product/${counter}`,
+      title: `Product ${counter}`,
+      status: "ACTIVE",
+      shop,
+      ...overrides,
+    },
+  });
+}
+
+export async function createTestOrder(shop, overrides = {}) {
+  counter++;
+  return testDb.order.create({
+    data: {
+      shopifyId: `gid://shopify/Order/${counter}`,
+      orderNumber: counter,
+      totalPrice: 100,
+      currency: "USD",
+      financialStatus: "PAID",
+      shop,
+      ...overrides,
+    },
+  });
+}
+```
+
+### Rules
+
+1. ALWAYS use a separate test database — NEVER run tests against development or production
+2. `resetDatabase()` MUST be called in `beforeEach` — tests MUST NOT depend on each other's data
+3. Factories MUST use unique IDs (counter or `cuid()`) to avoid collisions
+4. Test data MUST include `shop` — multi-tenant isolation is enforced even in tests
+
+---
+
+## 9. Queue & Job Testing (BullMQ)
+
+### Mock Queue Setup
+
+```javascript
+// tests/mocks/bullmq.js
+import { vi } from "vitest";
+
+export function createMockQueue() {
+  return {
+    add: vi.fn().mockResolvedValue({ id: "mock-job-id" }),
+    getJob: vi.fn(),
+    close: vi.fn(),
+  };
+}
+
+export function createMockJob(overrides = {}) {
+  return {
+    id: "mock-job-id",
+    name: "test-job",
+    data: { shop: "test-store.myshopify.com" },
+    attemptsMade: 0,
+    ...overrides,
+  };
+}
+```
+
+### Producer Test
+
+```javascript
+// tests/unit/jobs/sync-products.producer.test.js
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { enqueueSyncAllProducts } from "~/jobs/producers/sync-products";
+import { productSyncQueue } from "~/jobs/queues.server";
+
+vi.mock("~/jobs/queues.server", () => ({
+  productSyncQueue: {
+    add: vi.fn().mockResolvedValue({ id: "job-1" }),
+  },
+}));
+
+describe("enqueueSyncAllProducts", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("enqueues a job with shop in payload", async () => {
+    await enqueueSyncAllProducts("test-store.myshopify.com");
+
+    expect(productSyncQueue.add).toHaveBeenCalledWith(
+      "sync-all",
+      expect.objectContaining({ shop: "test-store.myshopify.com" }),
+      expect.objectContaining({ jobId: "sync-all-test-store.myshopify.com" })
+    );
+  });
+
+  it("deduplicates jobs per shop", async () => {
+    await enqueueSyncAllProducts("shop-a.myshopify.com");
+    await enqueueSyncAllProducts("shop-b.myshopify.com");
+
+    const calls = productSyncQueue.add.mock.calls;
+    expect(calls[0][2].jobId).toBe("sync-all-shop-a.myshopify.com");
+    expect(calls[1][2].jobId).toBe("sync-all-shop-b.myshopify.com");
+  });
+});
+```
+
+### Worker Test
+
+```javascript
+// tests/unit/jobs/sync-products.worker.test.js
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { ProductService } from "~/services/product.server";
+import { ShopDB } from "~/db/shop.db";
+
+vi.mock("~/services/product.server");
+vi.mock("~/db/shop.db");
+vi.mock("~/utils/logger.server");
+
+// Extract the processor function (worker handler)
+// In actual tests, you would export the processor separately for testability
+const processJob = async (job) => {
+  const { shop, productId } = job.data;
+
+  const shopRecord = await ShopDB.findByDomain(shop);
+  if (!shopRecord || !shopRecord.isActive) return;
+
+  if (productId) {
+    await ProductService.syncFromShopify(shop, productId);
+  } else {
+    await ProductService.syncAllFromShopify(shop);
+  }
+};
+
+describe("sync-products worker", () => {
+  const shop = "test-store.myshopify.com";
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it("processes sync for active shop", async () => {
+    ShopDB.findByDomain.mockResolvedValue({ shopDomain: shop, isActive: true });
+
+    await processJob({ data: { shop, productId: "gid://1" }, attemptsMade: 0 });
+
+    expect(ProductService.syncFromShopify).toHaveBeenCalledWith(shop, "gid://1");
+  });
+
+  it("skips processing for inactive shop", async () => {
+    ShopDB.findByDomain.mockResolvedValue({ shopDomain: shop, isActive: false });
+
+    await processJob({ data: { shop }, attemptsMade: 0 });
+
+    expect(ProductService.syncFromShopify).not.toHaveBeenCalled();
+    expect(ProductService.syncAllFromShopify).not.toHaveBeenCalled();
+  });
+
+  it("skips processing for uninstalled shop", async () => {
+    ShopDB.findByDomain.mockResolvedValue(null);
+
+    await processJob({ data: { shop }, attemptsMade: 0 });
+
+    expect(ProductService.syncFromShopify).not.toHaveBeenCalled();
+  });
+});
+```
+
+---
+
+## 10. Error Handling Testing
+
+### Validation Error Tests
+
+```javascript
+describe("Validation errors", () => {
+  it("returns 400 with field errors for invalid input", async () => {
+    const formData = new FormData();
+    formData.set("title", "");
+
+    const request = new Request("http://localhost/products/new", {
+      method: "POST",
+      body: formData,
+    });
+
+    const response = await action({ request, params: {}, context: {} });
+
+    expect(response.status).toBe(400);
+    const body = await response.json();
+    expect(body.error.type).toBe("VALIDATION_ERROR");
+    expect(body.error.fields.title).toBeDefined();
+  });
+});
+```
+
+### API Failure Tests
+
+```javascript
+describe("API failure handling", () => {
+  it("returns 502 when Shopify API is unreachable", async () => {
+    const admin = mockNetworkFailure();
+
+    await expect(
+      ProductService.create(admin, shop, { title: "Test" })
+    ).rejects.toMatchObject({
+      type: "EXTERNAL_API_ERROR",
+      statusCode: 502,
+    });
+  });
+
+  it("marks throttled errors as retryable", async () => {
+    const admin = mockThrottledResponse();
+
+    try {
+      await ProductService.create(admin, shop, { title: "Test" });
+    } catch (error) {
+      expect(error.context.retryable).toBe(true);
+    }
+  });
+});
+```
+
+### Unexpected Error Tests
+
+```javascript
+describe("Unexpected errors", () => {
+  it("loader returns 500 for unclassified errors", async () => {
+    vi.mocked(authenticateRequest).mockRejectedValue(new Error("Something broke"));
+
+    const request = new Request("http://localhost/products");
+    const response = await loader({ request, params: {}, context: {} });
+
+    expect(response.status).toBe(500);
+    const body = await response.json();
+    expect(body.error.type).toBe("SYSTEM_ERROR");
+    expect(body.error.message).not.toContain("Something broke"); // Sanitized
+  });
+});
+```
+
+---
+
+## 11. Performance Testing
+
+### Load Testing with k6
+
+```javascript
+// tests/performance/load-test.js
+import http from "k6/http";
+import { check, sleep } from "k6";
+
+export const options = {
+  stages: [
+    { duration: "30s", target: 20 },   // Ramp up to 20 users
+    { duration: "1m", target: 50 },     // Hold at 50 users
+    { duration: "30s", target: 0 },     // Ramp down
+  ],
+  thresholds: {
+    http_req_duration: ["p(95)<500"],    // 95% of requests under 500ms
+    http_req_failed: ["rate<0.01"],      // Less than 1% failure rate
+  },
+};
+
+export default function () {
+  const res = http.get("http://localhost:3000/products", {
+    headers: { Authorization: "Bearer test-token" },
+  });
+
+  check(res, {
+    "status is 200": (r) => r.status === 200,
+    "response has products": (r) => JSON.parse(r.body).success === true,
+  });
+
+  sleep(1);
+}
+```
+
+### Rate Limit Testing
+
+```javascript
+// tests/unit/utils/shopify-retry.test.js
+import { describe, it, expect, vi } from "vitest";
+import { retryWithBackoff } from "~/utils/shopify-retry.server";
+
+describe("retryWithBackoff", () => {
+  it("retries on throttle error", async () => {
+    const fn = vi
+      .fn()
+      .mockRejectedValueOnce({ extensions: { code: "THROTTLED" } })
+      .mockResolvedValueOnce({ data: { products: [] } });
+
+    const result = await retryWithBackoff(fn, { maxRetries: 3, baseDelay: 10 });
+
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(result.data.products).toEqual([]);
+  });
+
+  it("gives up after max retries", async () => {
+    const fn = vi.fn().mockRejectedValue({ extensions: { code: "THROTTLED" } });
+
+    await expect(
+      retryWithBackoff(fn, { maxRetries: 3, baseDelay: 10 })
+    ).rejects.toBeDefined();
+
+    expect(fn).toHaveBeenCalledTimes(4); // 1 initial + 3 retries
+  });
+});
+```
+
+---
+
+## 12. Security Testing
+
+### Authentication Tests
+
+```javascript
+// tests/integration/security/auth.test.js
+import { describe, it, expect, vi } from "vitest";
+import { loader } from "~/routes/products";
+import { authenticateRequest } from "~/services/auth.server";
+
+vi.mock("~/services/auth.server");
+
+describe("Authentication enforcement", () => {
+  it("redirects to login when session is invalid", async () => {
+    vi.mocked(authenticateRequest).mockRejectedValue(
+      new Response(null, { status: 302, headers: { Location: "/auth/login" } })
+    );
+
+    const request = new Request("http://localhost/products");
+
+    try {
+      await loader({ request, params: {}, context: {} });
+    } catch (response) {
+      expect(response.status).toBe(302);
+      expect(response.headers.get("Location")).toBe("/auth/login");
+    }
+  });
+});
+```
+
+### HMAC Verification Tests
+
+```javascript
+// tests/unit/webhooks/verify-hmac.test.js
+import { describe, it, expect } from "vitest";
+import { verifyHmac } from "~/webhooks/middleware/verify-hmac";
+
+describe("Webhook HMAC verification", () => {
+  const secret = "test-secret";
+
+  it("accepts valid HMAC", () => {
+    const body = '{"id":123}';
+    const crypto = require("node:crypto");
+    const validHmac = crypto
+      .createHmac("sha256", secret)
+      .update(body, "utf8")
+      .digest("base64");
+
+    expect(verifyHmac(body, validHmac, secret)).toBe(true);
+  });
+
+  it("rejects invalid HMAC", () => {
+    expect(verifyHmac('{"id":123}', "invalid-hmac", secret)).toBe(false);
+  });
+
+  it("rejects empty body", () => {
+    expect(verifyHmac("", "some-hmac", secret)).toBe(false);
+  });
+});
+```
+
+### Input Sanitization Tests
+
+```javascript
+describe("Input validation prevents injection", () => {
+  it("rejects script tags in title", () => {
+    const result = productSchema.safeParse({
+      title: '<script>alert("xss")</script>',
+      price: "10",
+    });
+
+    // Schema should accept it (sanitization happens at render)
+    // But verify the output is a plain string, not executed
+    if (result.success) {
+      expect(typeof result.data.title).toBe("string");
+    }
+  });
+
+  it("rejects excessively long input", () => {
+    const result = productSchema.safeParse({
+      title: "x".repeat(10000),
+      price: "10",
+    });
+
+    expect(result.success).toBe(false);
+  });
+});
+```
+
+---
+
+## 13. Test Structure
+
+```
+tests/
+├── unit/
+│   ├── services/
+│   │   ├── product.service.test.js
+│   │   ├── order.service.test.js
+│   │   ├── billing.service.test.js
+│   │   └── multi-tenant.test.js
+│   ├── validators/
+│   │   ├── product.schema.test.js
+│   │   └── order.schema.test.js
+│   ├── utils/
+│   │   ├── errors.test.js
+│   │   ├── shopify-errors.test.js
+│   │   └── shopify-retry.test.js
+│   ├── webhooks/
+│   │   ├── dispatcher.test.js
+│   │   ├── verify-hmac.test.js
+│   │   └── handlers/
+│   │       ├── app-uninstalled.test.js
+│   │       └── products-update.test.js
+│   └── jobs/
+│       ├── sync-products.producer.test.js
+│       └── sync-products.worker.test.js
+│
+├── integration/
+│   ├── routes/
+│   │   ├── products.test.js
+│   │   ├── products.new.test.js
+│   │   ├── orders.test.js
+│   │   └── settings.test.js
+│   ├── webhooks/
+│   │   └── products-update.test.js
+│   ├── multi-tenant/
+│   │   └── isolation.test.js
+│   └── security/
+│       └── auth.test.js
+│
+├── e2e/
+│   ├── products/
+│   │   ├── create-product.spec.js
+│   │   └── list-products.spec.js
+│   ├── settings/
+│   │   └── update-settings.spec.js
+│   └── auth/
+│       └── login-flow.spec.js
+│
+├── mocks/
+│   ├── shopify-api.js           # Mock admin client factory
+│   ├── bullmq.js                # Mock queue + job factory
+│   └── session.js               # Mock session factory
+│
+├── setup/
+│   ├── global-setup.js          # DB schema reset before all tests
+│   ├── test-db.js               # Test DB client + reset + seed
+│   ├── test-env.js              # Environment variable setup
+│   └── factories.js             # Data factories (shop, product, order)
+│
+├── performance/
+│   └── load-test.js             # k6 load test script
+│
+└── fixtures/
+    ├── products.json             # Sample product data
+    └── webhooks/
+        └── products-update.json  # Sample webhook payload
+```
+
+### Naming Conventions
+
+| Type | Convention | Example |
+|------|-----------|---------|
+| Unit test | `{module}.test.js` | `product.service.test.js` |
+| Integration test | `{route}.test.js` | `products.new.test.js` |
+| E2E test | `{flow}.spec.js` | `create-product.spec.js` |
+| Mock factory | `{dependency}.js` | `shopify-api.js` |
+| Fixture | `{resource}.json` | `products.json` |
+
+---
+
+## 14. Tools & Stack
+
+### Required Dependencies
+
+```json
+{
+  "devDependencies": {
+    "vitest": "^2.0.0",
+    "@playwright/test": "^1.45.0",
+    "@testing-library/react": "^16.0.0"
+  }
+}
+```
+
+### Tool Matrix
+
+| Tool | Purpose | Layer |
+|------|---------|-------|
+| **Vitest** | Unit + integration test runner | Unit, Integration |
+| **Playwright** | Browser-based E2E testing | E2E |
+| **k6** | Load and performance testing | Performance |
+| **vi.mock()** | Dependency mocking | Unit |
+| **vi.fn()** | Function spy/stub | Unit, Integration |
+| **Prisma (test DB)** | Real database for integration tests | Integration |
+| **FormData / Request** | HTTP simulation for loader/action tests | Integration |
+
+### NPM Scripts
+
+```json
+{
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:e2e": "npx playwright test",
+    "test:coverage": "vitest run --coverage",
+    "test:performance": "k6 run tests/performance/load-test.js"
+  }
+}
+```
+
+---
+
+## 15. Anti-Patterns
+
+These are FORBIDDEN. Any occurrence in code review MUST be blocked.
+
+### 15.1 Testing Implementation Instead of Behavior
+
+```javascript
+// ❌ FORBIDDEN — testing internal implementation detail
+it("calls db.product.findMany with correct args", async () => {
+  await ProductService.list(admin, shop);
+  expect(db.product.findMany).toHaveBeenCalledWith({
+    where: { shop },
+    orderBy: { createdAt: "desc" },
+  });
+});
+
+// ✅ REQUIRED — testing behavior
+it("returns products for the given shop", async () => {
+  ProductDB.findByShop.mockResolvedValue([
+    { id: "1", title: "Widget", shop },
+  ]);
+
+  const result = await ProductService.list(admin, shop);
+  expect(result).toHaveLength(1);
+  expect(result[0].title).toBe("Widget");
+});
+```
+
+### 15.2 Using Real Shopify API
+
+```javascript
+// ❌ FORBIDDEN — hits live API, slow, nondeterministic, rate-limited
+it("creates a real product", async () => {
+  const { admin } = await authenticate.admin(realRequest);
+  const product = await ProductService.create(admin, shop, { title: "Test" });
+  expect(product.id).toBeDefined();
+});
+
+// ✅ REQUIRED — mock API response
+it("creates a product with mocked API", async () => {
+  const admin = mockProductCreateSuccess({ title: "Test" });
+  const result = await ProductService.create(admin, shop, { title: "Test" });
+  expect(result.title).toBe("Test");
+});
+```
+
+### 15.3 Flaky Async Tests
+
+```javascript
+// ❌ FORBIDDEN — arbitrary delay, race condition
+it("processes job", async () => {
+  await queue.add("test-job", { shop });
+  await new Promise((resolve) => setTimeout(resolve, 2000)); // Arbitrary wait
+  const result = await db.product.findMany({ where: { shop } });
+  expect(result).toHaveLength(1);
+});
+
+// ✅ REQUIRED — test the processor directly
+it("processes job", async () => {
+  await processJob({ data: { shop }, attemptsMade: 0 });
+  expect(ProductService.syncFromShopify).toHaveBeenCalledWith(shop);
+});
+```
+
+### 15.4 No Test Isolation
+
+```javascript
+// ❌ FORBIDDEN — test A creates data that test B depends on
+describe("products", () => {
+  it("creates a product", async () => {
+    await testDb.product.create({ data: { title: "Widget", shop } });
+  });
+
+  it("lists products", async () => {
+    const products = await testDb.product.findMany({ where: { shop } });
+    expect(products).toHaveLength(1); // Depends on test above running first
+  });
+});
+
+// ✅ REQUIRED — each test sets up its own data
+describe("products", () => {
+  beforeEach(() => resetDatabase());
+
+  it("creates a product", async () => {
+    await testDb.product.create({ data: { title: "Widget", shop } });
+    const products = await testDb.product.findMany({ where: { shop } });
+    expect(products).toHaveLength(1);
+  });
+});
+```
+
+### 15.5 Testing UI Logic in Unit Tests
+
+```javascript
+// ❌ FORBIDDEN — testing component rendering in unit tests for services
+import { render } from "@testing-library/react";
+
+it("shows banner on error", () => {
+  const result = ProductService.getErrors();
+  render(<ErrorBanner errors={result} />);
+  // Services don't return UI — this is an E2E concern
+});
+
+// ✅ REQUIRED — test the service behavior, test UI separately in E2E
+it("throws structured error", async () => {
+  await expect(
+    ProductService.getById(admin, shop, "fake")
+  ).rejects.toMatchObject({ code: "PRODUCT_NOT_FOUND" });
+});
+```
+
+### 15.6 Skipping Error Path Tests
+
+```javascript
+// ❌ FORBIDDEN — only testing the happy path
+describe("ProductService.create", () => {
+  it("creates a product", async () => { /* success case */ });
+  // No error tests at all
+});
+
+// ✅ REQUIRED — test all error branches
+describe("ProductService.create", () => {
+  it("creates a product", async () => { /* success case */ });
+  it("throws PLAN_LIMIT_EXCEEDED when limit reached", async () => { /* ... */ });
+  it("throws EXTERNAL_API_ERROR on network failure", async () => { /* ... */ });
+  it("throws BUSINESS_ERROR on Shopify userErrors", async () => { /* ... */ });
+});
+```
+
+### 15.7 Hardcoded Test Data Without Factories
+
+```javascript
+// ❌ FORBIDDEN — duplicated test data across files
+await testDb.shop.create({
+  data: {
+    shopDomain: "test.myshopify.com",
+    accessToken: "shpat_123",
+    plan: "pro",
+    isActive: true,
+  },
+});
+
+// ✅ REQUIRED — use factories
+const shop = await createTestShop({ plan: "pro" });
+const product = await createTestProduct(shop.shopDomain);
+```
